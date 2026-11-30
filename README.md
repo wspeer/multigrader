@@ -137,6 +137,8 @@ you can check it against your printed test.
   shuffling, for example questions that share a figure.
 - **Shuffle, Undo, Lock:** every Shuffle gives a new order, and **↶ Undo**
   goes back one step. When you're happy with a version, click **Lock order**.
+  Downloading a version's reordered file locks its order automatically, so
+  the file and the key it's graded with always match.
   Shuffle, "Same as A" and editing are then turned off for that version (you
   can still download its `.tex`). **Unlock…** asks for confirmation and warns
   you if scanned sheets already use that version.

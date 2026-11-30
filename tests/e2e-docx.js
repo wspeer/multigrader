@@ -112,6 +112,8 @@ const firstText = (doc, it) => doc.kids[it.start].text;
   assert(dl.suggestedFilename() === "word-typed-sample-version-B.docx", "file name: " + dl.suggestedFilename());
   await page.waitForFunction(() => /Downloaded Version B/.test(document.querySelector("#toast").textContent));
   assert(/Changed “Version A” to “Version B” in 2 places/.test(await page.textContent("#toast")), "toast: Version A → B in the title and header");
+  await page.waitForSelector(".ver-block[data-v='B'] .lock-pill");
+  assert((await page.evaluate(() => MGStore.versionMap(MGStore.db.tests[0], "B").join(" "))) === perm.join(" "), "downloading the .docx locked Version B's order");
 
   const out = await D.open(fs.readFileSync(await dl.path()));
   const fb = D.findItems(out);

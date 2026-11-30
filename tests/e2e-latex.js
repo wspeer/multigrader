@@ -82,8 +82,15 @@ function assert(cond, msg) { if (!cond) throw new Error("ASSERT: " + msg); conso
   assert(letters.join("") === vkey.join(""), "\\CorrectChoice in the new file matches version B's key");
   const toast = await page.textContent("#toast");
   assert(/Changed “Version A” to “Version B” in 2 places/.test(toast), "toast reports relabel");
-  // Undo, lock, unlock
+  // Downloading locks the version's order
+  await page.waitForSelector(".ver-block[data-v='B'] .lock-pill");
   const orderB = () => page.evaluate(() => MGStore.versionMap(MGStore.db.tests[0], "B").join(" "));
+  assert(!(await page.$(".ver-block[data-v='B'] [data-shuffle]")) && (await orderB()) === perm.join(" ") && /order is now locked to match the file/.test(await page.textContent("#toast")), "downloading Version B locked its order (same order as the file)");
+  assert(!!(await page.$(".ver-block[data-v='B'] [data-texdl]")) && !(await page.$(".ver-block[data-v='C'] .lock-pill")), "a locked version can still be downloaded; Version C (not downloaded) stays unlocked");
+  page.once("dialog", (d) => d.accept());
+  await page.click(".ver-block[data-v='B'] [data-unlock]");
+  await page.waitForSelector(".ver-block[data-v='B'] [data-shuffle]");
+  // Undo, lock, unlock
   await page.click(".ver-block[data-v='B'] [data-shuffle]");
   const afterOne = await orderB();
   await page.click(".ver-block[data-v='B'] [data-shuffle]");

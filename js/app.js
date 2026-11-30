@@ -629,6 +629,7 @@
     download(`${base}-version-${v}.tex`, head + rl.text, "application/x-tex");
     toast(rl.count ? `Downloaded Version ${v}. Changed “Version A” to “Version ${v}” in ${rl.count} place${rl.count > 1 ? "s" : ""}.`
       : `Downloaded Version ${v}. No “Version A” label was found in the file; add one to your header so students know which version to bubble.`);
+    return true;
   }
 
   async function downloadVersionDocx(t, v) {
@@ -647,6 +648,7 @@
       if (res.picMoved.length) notes.push(`Q${res.picMoved.join(", Q")} moved, but ${res.picMoved.length > 1 ? "their numbers are" : "its number is"} part of a picture and still say${res.picMoved.length > 1 ? "" : "s"} the old number.`);
       notes.push("Check the page breaks in Word before printing.");
       toast(`Downloaded Version ${v}. ` + notes.join(" "));
+      return true;
     } catch (e) {
       alert("Couldn't make the Word file: " + e.message);
     }
@@ -1032,7 +1034,17 @@
         };
       });
       const dl = $("[data-texdl]", blk);
-      if (dl) dl.onclick = () => (ui(t).tex.kind === "docx" ? downloadVersionDocx(t, v) : downloadVersionTex(t, v));
+      // Downloading a version's file locks its order, so the file and the
+      // key MultiGrader grades with can't drift apart.
+      if (dl) dl.onclick = async () => {
+        const ok = await (ui(t).tex.kind === "docx" ? downloadVersionDocx(t, v) : downloadVersionTex(t, v));
+        if (!ok || verLocked(t, v)) return;
+        t.versionLocks = t.versionLocks || {};
+        t.versionLocks[v] = true;
+        if (ui(t).undo) delete ui(t).undo[v];
+        saveSoon(t); renderVersions(t);
+        toast($("#toast").textContent + ` Version ${v}'s order is now locked to match the file.`);
+      };
       const on = (sel, fn) => { const b = $(sel, blk); if (b) b.onclick = fn; };
       on("[data-shuffle]", () => {
         rememberOrder(t, v, true);
@@ -1056,7 +1068,7 @@
         t.versionLocks[v] = true;
         if (ui(t).undo) delete ui(t).undo[v];
         saveSoon(t); renderVersions(t);
-        toast(`Version ${v}'s order is locked. You can still download its .tex file.`);
+        toast(`Version ${v}'s order is locked. You can still download its file.`);
       });
       on("[data-unlock]", () => {
         const used = St.scansFor(t).filter((sc) => St.grade(t, sc).version === v).length;
