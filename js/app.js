@@ -169,9 +169,9 @@
         <div class="card hero">
           <h2>Grade multiple-choice tests with your camera</h2>
           <ol class="steps">
-            <li><strong>Add a class</strong> and paste in its roster. ${noClasses ? `<a href="#/classes">Add a class →</a>` : "✓"}</li>
-            <li><strong>Build a test:</strong> the question format (T/F, A/S/N, A–E…) and answer key. The answer sheet is generated from it automatically.</li>
-            <li><strong>Print named sheets</strong>, one for each student, then <strong>scan</strong> them with a phone or webcam.</li>
+            <li><a href="#/classes">Add a class</a>${noClasses ? "" : " ✓"}</li>
+            <li>Upload and build a test and answer key.</li>
+            <li>Print personalized bubble sheets for each student, then scan with webcam.</li>
           </ol>
         </div>` : `
         ${noClasses ? `<div class="notice">Tip: <a href="#/classes">add a class</a> so you can print sheets with student names.</div>` : ""}
@@ -1679,7 +1679,7 @@
     const cls = St.getClass(selId) || classes[0];
     main.innerHTML = `
       <div class="page-head"><h1>Classes</h1><button class="btn primary" id="c-new">+ New class</button></div>
-      ${classes.length === 0 ? `<div class="card"><p>Add a class, then paste in its roster: one student per line.</p></div>` : `
+      ${classes.length === 0 ? `<div class="card"><p>Add a class, then enter the roster manually or by uploading a screenshot.</p></div>` : `
       <div class="classes-grid">
         <nav class="class-list card">
           ${classes.map((c) => `<a href="#/classes/${c.id}" class="${cls && c.id === cls.id ? "active" : ""}">${esc(c.name)} <span class="muted">${c.students.length}</span></a>`).join("")}
@@ -1707,9 +1707,7 @@
       </table></div>` : `<p class="muted">No students yet.</p>`}
       <div class="import-box" id="c-import">
         <h3>Add students</h3>
-        <p class="muted small">Either paste a screenshot of your roster, drag and drop an image file on this box, or paste text:
-          one student per line (<code>Last, First</code> or <code>First Last</code>) or rows copied from a spreadsheet.
-          Adding a Form or grade in parentheses is optional. You can double-check the roster before the names are added.</p>
+        <p class="muted small">Paste a screenshot of your roster, drag and drop an image file on this box, or paste text (one student per line). Adding a Form or grade in parentheses is optional.</p>
         <div class="btn-row">
           <label class="btn" for="c-img">Choose a screenshot…</label>
           <input type="file" id="c-img" accept="image/*" class="visually-hidden" />
@@ -2155,7 +2153,6 @@
     main.innerHTML = `
       <div class="page-head"><h1>Import/export</h1></div>
       <section class="card">
-        <h2>Where your data lives</h2>
         <p>All data (classes, tests, keys, results) is stored <strong>only in this browser on this device</strong>.
           You have ${d.classes.length} class${d.classes.length === 1 ? "" : "es"}, ${d.tests.length} test${d.tests.length === 1 ? "" : "s"}, and ${d.scans.length} scanned sheet${d.scans.length === 1 ? "" : "s"} (${(size / 1024).toFixed(0)} KB).</p>
       </section>
