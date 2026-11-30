@@ -138,10 +138,13 @@
 
   function route() {
     stopCamera();
+    closePairing();
     closeModal();
     clearTimeout(previewTimer);
     const parts = location.hash.replace(/^#\/?/, "").split("/").filter(Boolean);
     const view = parts[0] || "tests";
+    document.body.classList.toggle("phone-mode", view === "phone");
+    if (view === "phone") { viewPhone(decodeURIComponent(parts.slice(1).join("/"))); return; }
     $$(".nav a").forEach((a) => a.classList.toggle("active", a.dataset.nav === (view === "test" ? "tests" : view)));
     window.scrollTo(0, 0);
     if (view === "test") {
@@ -1873,6 +1876,7 @@
             <div id="flash" class="flash"></div>
           </div>
           <div id="scan-status" class="scan-status">${t ? `Scan the sheets for <strong>${esc(ttl(t))}</strong>, in any order.` : "Any sheet from any of your tests can be scanned here, in any order; each sheet's code tells MultiGrader which test and student it is."}</div>
+          ${secure && window.RTCPeerConnection ? `<p class="phone-row"><button type="button" class="linkish small" id="phone-pair">Use a phone as the camera</button></p><div id="phone-panel" class="phone-panel hidden"></div>` : ""}
           <details class="help">
             <summary>Tips for clean scans</summary>
             <ul>
@@ -1893,7 +1897,199 @@
     $("#cam-stop").onclick = () => { stopCamera(); viewScanControls(false); };
     $("#cam-select").onchange = (e) => startCamera(e.target.value);
     $("#photo-in").onchange = (e) => scanFiles([...e.target.files]).then(() => (e.target.value = ""));
+    const pp = $("#phone-pair");
+    if (pp) pp.onclick = () => pairPhone();
     renderSessionList();
+  }
+
+  /* ---------------- a phone as the camera ----------------
+   * Laptop: shows a QR code with a link for the phone, reads the phone's
+   * reply QR code with the webcam, then grades the frames the phone sends.
+   * Phone (#/phone/…): its own camera view; sheets it reads are sent to the
+   * laptop, which saves and grades them and sends back who it was. The
+   * phone keeps nothing. See js/remote.js. */
+  let pairing = null;   // laptop side
+  let phoneSide = null; // phone side
+  const qrCanvas = document.createElement("canvas");
+  const qrCtx = qrCanvas.getContext("2d", { willReadFrequently: true });
+
+  function closePairing() {
+    if (pairing) {
+      if (pairing.conn) pairing.conn.close();
+      if (pairing.host) pairing.host.close();
+      pairing = null;
+    }
+    if (phoneSide) {
+      if (phoneSide.conn) phoneSide.conn.close();
+      if (phoneSide.join) phoneSide.join.close();
+      phoneSide = null;
+    }
+  }
+
+  function phonePanel(html) {
+    const panel = $("#phone-panel"), link = $("#phone-pair");
+    if (!panel) return;
+    panel.classList.toggle("hidden", !html);
+    if (link) link.classList.toggle("hidden", !!html);
+    panel.innerHTML = html || "";
+    const c = $("#phone-cancel", panel);
+    if (c) c.onclick = () => { closePairing(); phonePanel(""); };
+  }
+
+  async function pairPhone() {
+    phonePanel(`<p class="muted small">Getting ready…</p>`);
+    try {
+      // The webcam reads the phone's reply (and lets the connection use this
+      // computer's network address directly).
+      if (!cam.running) await startCamera();
+      if (!cam.running) { phonePanel(""); return; }
+      await MGRemote.loadQR();
+      closePairing();
+      const host = await MGRemote.host();
+      pairing = { host, waiting: true };
+      const url = location.href.split("#")[0] + "#/phone/" + encodeURIComponent(host.code);
+      phonePanel(`<div class="phone-pair">
+          <div class="qr">${MGRemote.qrSVG(url)}</div>
+          <div><ol class="small">
+            <li>On your phone (on the same Wi-Fi as this computer), point the camera at this code and open the link.</li>
+            <li>Tap <strong>Connect</strong>, then hold the phone's screen up to this computer's webcam.</li>
+          </ol>
+          <button type="button" class="btn small ghost" id="phone-cancel">Cancel</button></div>
+        </div>`);
+      $("#phone-panel").scrollIntoView({ block: "nearest", behavior: "smooth" });
+      const mine = pairing;
+      host.open.then((conn) => { if (pairing === mine) phoneConnected(conn); }).catch(() => {
+        if (pairing === mine) phonePanel(`<div class="notice small">Couldn't connect to the phone. Both need to be on the same Wi-Fi, and some school networks don't allow devices to connect to each other. <button type="button" class="btn small ghost" id="phone-cancel">OK</button></div>`);
+      });
+    } catch (e) {
+      phonePanel(`<div class="notice small">Couldn't set up the phone link: ${esc(e.message || e.name)} <button type="button" class="btn small ghost" id="phone-cancel">OK</button></div>`);
+    }
+  }
+
+  // The phone's reply, read by the webcam (or handed in by a test).
+  async function phoneReply(text) {
+    if (!pairing || !pairing.waiting || !text || !text.startsWith(MGRemote.PREFIX)) return;
+    pairing.waiting = false;
+    phonePanel(`<p class="small">Phone found. Connecting… <button type="button" class="btn small ghost" id="phone-cancel">Cancel</button></p>`);
+    try { await pairing.host.accept(text); } catch (e) {
+      pairing.waiting = true;
+      phonePanel(`<div class="notice small">That code didn't work. Open the link on the phone again. <button type="button" class="btn small ghost" id="phone-cancel">Cancel</button></div>`);
+    }
+  }
+  window.addEventListener("mg-phone-reply", (e) => phoneReply(e.detail));
+
+  function phoneConnected(conn) {
+    pairing.conn = conn;
+    track("phone-paired");
+    // The phone needs only each test's bubble layout to read sheets.
+    conn.send({ type: "tests", tests: St.db.tests.map((x) => ({ code: x.code, versionCount: x.versionCount, sections: x.sections.map((sec) => ({ count: sec.count, type: sec.type, custom: sec.custom })) })) });
+    phonePanel(`<p class="small good-txt"><strong>Phone connected.</strong> Scan sheets with the phone; each one is graded here. <button type="button" class="btn small ghost" id="phone-cancel">Disconnect</button></p>`);
+    conn.onMessage(async (m) => {
+      if (m.type !== "frame" || !m.blob) return;
+      let out;
+      try {
+        const bmp = await createImageBitmap(m.blob);
+        const c = document.createElement("canvas");
+        c.width = bmp.width; c.height = bmp.height;
+        const x = c.getContext("2d", { willReadFrequently: true });
+        x.drawImage(bmp, 0, 0);
+        const r = await commitScan(x.getImageData(0, 0, c.width, c.height), "phone");
+        if (!r.ok) out = { ok: false, text: r.msg.charAt(0).toUpperCase() + r.msg.slice(1) + "." };
+        else if (r.keyCheck) out = { ok: !/differs/.test(r.msg), text: r.msg };
+        else {
+          const e = r.entry;
+          out = { ok: true, text: `✓ ${e.who} · ${fmtPts(e.g.score)}/${fmtPts(e.g.possible)} (${pct(e.g.pct)})${e.nflag ? ` · ${e.nflag} to check` : ""}${e.replaced ? " · replaced earlier scan" : ""}` };
+        }
+      } catch (e) {
+        out = { ok: false, text: "The computer couldn't read that picture. Try again." };
+      }
+      conn.send({ type: "result", id: m.id, ...out });
+    });
+    conn.onClose(() => {
+      if (!pairing || pairing.conn !== conn) return;
+      pairing = null;
+      phonePanel(`<div class="notice small">The phone disconnected. <button type="button" class="btn small ghost" id="phone-cancel">OK</button></div>`);
+    });
+  }
+
+  // Look for the phone's reply QR code in a webcam frame (a smaller copy).
+  function readPhoneReply(v) {
+    const k = Math.min(1, 960 / v.videoWidth);
+    const w = Math.round(v.videoWidth * k), h = Math.round(v.videoHeight * k);
+    if (qrCanvas.width !== w || qrCanvas.height !== h) { qrCanvas.width = w; qrCanvas.height = h; }
+    qrCtx.drawImage(v, 0, 0, w, h);
+    const text = MGRemote.readQR(qrCtx.getImageData(0, 0, w, h));
+    if (text) phoneReply(text);
+  }
+
+  /* The phone's page. */
+  function viewPhone(code) {
+    main.innerHTML = `
+      <div class="phone-view">
+        <h1>Phone camera</h1>
+        <p class="muted small" id="ph-intro">Scan answer sheets with this phone. They're graded and saved on your computer; nothing is kept on the phone.</p>
+        <button class="btn primary" id="ph-connect">Connect</button>
+        <div id="ph-qr" class="ph-qr hidden"></div>
+        <div class="video-wrap hidden" id="video-wrap">
+          <video id="video" playsinline muted></video>
+          <canvas id="overlay"></canvas>
+          <div id="flash" class="flash"></div>
+        </div>
+        <div id="scan-status" class="scan-status"></div>
+        <div class="hidden"><button id="cam-start"></button><button id="cam-stop"></button><select id="cam-select"></select></div>
+      </div>`;
+    $("#ph-connect").onclick = async () => {
+      const btn = $("#ph-connect");
+      btn.disabled = true;
+      setStatus("Starting the camera…");
+      phoneSide = { ready: false, tests: new Map(), n: 0 };
+      // Camera first: it also lets the phone connect over the local network directly.
+      await startCamera();
+      if (!cam.running) { btn.disabled = false; return; }
+      $("#video-wrap").classList.add("hidden");
+      try {
+        await MGRemote.loadQR();
+        const j = await MGRemote.join(code);
+        phoneSide.join = j;
+        btn.classList.add("hidden");
+        $("#ph-qr").innerHTML = `<p><strong>Hold this screen up to your computer's webcam.</strong></p>${MGRemote.qrSVG(j.reply)}`;
+        $("#ph-qr").classList.remove("hidden");
+        setStatus("");
+        const late = setTimeout(() => setStatus("Not connected yet. The phone and the computer need to be on the same Wi-Fi; some school networks don't allow devices to connect to each other.", "warn"), 45000);
+        const conn = await j.open;
+        clearTimeout(late);
+        phoneSide.conn = conn;
+        conn.onMessage((m) => {
+          if (m.type === "tests") {
+            phoneSide.tests = new Map(m.tests.map((x) => [x.code, x]));
+            phoneSide.ready = true;
+            $("#ph-qr").classList.add("hidden");
+            $("#ph-intro").classList.add("hidden");
+            $("#video-wrap").classList.remove("hidden");
+            cam.lastSig = null; cam.committed = null;
+            setStatus("Connected. Hold a sheet in view.", "good");
+          } else if (m.type === "result") {
+            setStatus(`${esc(m.text)}<br><span class="muted small">Next sheet…</span>`, m.ok ? "good" : "warn");
+            beep(m.ok); flash(m.ok);
+          }
+        });
+        conn.onClose(() => {
+          if (!phoneSide || phoneSide.conn !== conn) return;
+          phoneSide.ready = false;
+          stopCamera();
+          setStatus("Disconnected from the computer. To reconnect, scan the code on the computer again.", "bad");
+        });
+      } catch (e) {
+        setStatus(`Couldn't connect: ${esc(e.message || e.name)}. Scan the code on the computer again.`, "bad");
+      }
+    };
+  }
+
+  // Phone: send an accepted frame to the computer.
+  function sendFrame() {
+    const id = ++phoneSide.n;
+    setStatus("Sending to the computer…");
+    work.toBlob((b) => { if (b && phoneSide && phoneSide.conn) phoneSide.conn.sendBlob(b, { type: "frame", id }); }, "image/jpeg", 0.92);
   }
 
   /* "12 of 24 students scanned" for the test whose Scan tab is open. */
@@ -1972,7 +2168,10 @@
     if (!v) { stopCamera(); return; }
     if (v.readyState >= 2 && v.videoWidth && !cam.busy) {
       cam.busy = true;
-      try { processFrame(v); } catch (e) { console.error(e); }
+      try {
+        if (pairing && pairing.waiting && (cam.tick = (cam.tick || 0) + 1) % 3 === 0) readPhoneReply(v);
+        if (!phoneSide || phoneSide.ready) processFrame(v);
+      } catch (e) { console.error(e); }
       cam.busy = false;
     }
     cam.timer = setTimeout(loop, 90);
@@ -1983,18 +2182,19 @@
     if (work.width !== w || work.height !== h) { work.width = w; work.height = h; }
     wctx.drawImage(v, 0, 0, w, h);
     const data = wctx.getImageData(0, 0, w, h);
-    const res = S.scan(data, { getTest: St.testByCode });
+    const phone = !!(phoneSide && phoneSide.ready);
+    const res = S.scan(data, { getTest: phone ? (c) => phoneSide.tests.get(c) || null : St.testByCode });
     drawOverlay(res, w, h);
     const nowMs = Date.now();
     if (res.status === "ok") {
-      const key = res.test.id + ":" + res.sheetCode;
+      const key = res.testCode + ":" + res.sheetCode;
       cam.lastSeen = nowMs;
       if (cam.committed === key) { return; }
       const sig = key + "|" + res.version + "|" + res.responses.join(",");
       if (cam.lastSig === sig) {
         cam.committed = key;
         cam.lastSig = null;
-        commitScan(data, "camera");
+        if (phone) sendFrame(); else commitScan(data, "camera");
       } else {
         cam.lastSig = sig;
         setStatus("Reading… hold steady");
@@ -2004,7 +2204,7 @@
     cam.lastSig = null;
     if (nowMs - cam.lastSeen > 1200) cam.committed = null;
     if (cam.committed) return; // keep the last result on screen until the sheet is removed
-    if (res.status === "unknown-test") setStatus(`This sheet is for a test that isn't on this device (test ${res.testCode}). Import it from <a href="#/data">Import/export</a>.`, "warn");
+    if (res.status === "unknown-test") setStatus(phone ? `This sheet is for a test that isn't on the computer (test ${res.testCode}).` : `This sheet is for a test that isn't on this device (test ${res.testCode}). Import it from <a href="#/data">Import/export</a>.`, "warn");
     else if (res.status === "no-code") setStatus("Sheet found. Hold it flat, steady and fully in view…");
     else if (res.status === "layout-error") setStatus("This test's format can't be laid out on a sheet.", "bad");
     else {
@@ -2083,7 +2283,7 @@
       const diffs = vk.map((k, i) => (St.keyInfo(k).letters !== res.responses[i].split("").sort().join("") ? i + 1 : null)).filter(Boolean);
       const name = labels.length > 1 ? `Version ${v} answer key sheet` : "Answer key sheet";
       const msg = diffs.length ? `${name}: differs from the saved key on Q${diffs.join(", Q")}` : `${name} matches your saved key ✓`;
-      if (source === "camera") { setStatus(msg, diffs.length ? "warn" : "good"); beep(!diffs.length); flash(!diffs.length); }
+      if (source === "camera" || source === "phone") { setStatus(msg, diffs.length ? "warn" : "good"); flash(!diffs.length); if (source === "camera") beep(!diffs.length); }
       return { ok: true, msg, keyCheck: true };
     }
     const { scan, replaced } = St.saveScan(t, res);
@@ -2096,9 +2296,10 @@
     const ver = L.versionLabels(t).length > 1 ? ` · version ${g.version}${g.versionInferred ? "?" : ""}` : "";
     const entry = { scanId: scan.id, who, test: ttl(t) + ver, g, nflag, replaced, at: Date.now(), source: fileName || source };
     session.unshift(entry);
-    if (source === "camera") {
-      setStatus(`<strong>✓ ${esc(who)}</strong> · ${esc(ttl(t) + ver)} · ${fmtPts(g.score)}/${fmtPts(g.possible)} (${pct(g.pct)})${nflag ? ` · <span class="warn-txt">${nflag} to check</span>` : ""}${replaced ? " · replaced earlier scan" : ""}<br><span class="muted small">Next sheet…</span>`, "good");
-      beep(true); flash(true);
+    if (source === "camera" || source === "phone") {
+      setStatus(`${source === "phone" ? "📱 " : ""}<strong>✓ ${esc(who)}</strong> · ${esc(ttl(t) + ver)} · ${fmtPts(g.score)}/${fmtPts(g.possible)} (${pct(g.pct)})${nflag ? ` · <span class="warn-txt">${nflag} to check</span>` : ""}${replaced ? " · replaced earlier scan" : ""}<br><span class="muted small">Next sheet…</span>`, "good");
+      if (source === "camera") beep(true);
+      flash(true);
     }
     renderSessionList();
     return { ok: true, entry };

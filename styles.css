@@ -364,3 +364,15 @@ span.resp { border: 1px solid transparent; }
 .stat-p { font-size: 1rem; font-weight: 650; color: var(--brand); font-variant-numeric: tabular-nums; min-height: 1.2em; }
 .stat-p.warn-txt { color: var(--warn); font-size: 0.85rem; }
 .scan-progress-row { display: flex; align-items: center; gap: 12px; margin: -4px 0 14px; flex-wrap: wrap; }
+
+/* phone as the camera */
+.phone-row { margin: 8px 0 0; }
+.phone-panel { margin-top: 10px; }
+.phone-pair { display: flex; gap: 14px; align-items: flex-start; flex-wrap: wrap; }
+.phone-pair .qr svg { width: 200px; height: 200px; display: block; border: 1px solid var(--line); border-radius: 8px; }
+.phone-pair ol { margin: 0 0 8px; padding-left: 18px; max-width: 320px; }
+body.phone-mode .nav { display: none; }
+.phone-view { max-width: 640px; margin: 0 auto; }
+.phone-view h1 { margin-top: 0; }
+.ph-qr { text-align: center; margin: 12px 0; }
+.ph-qr svg { width: min(86vw, 380px); height: auto; background: #fff; padding: 8px; border-radius: 10px; }

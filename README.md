@@ -294,6 +294,8 @@ js/store.js       localStorage / IndexedDB data, grading, backup merge
 js/latex.js       find and reorder questions in a LaTeX file
 js/docx.js        find and reorder questions in a Word .docx file (zip + XML, no libraries)
 js/pdfread.js     read a test PDF into lines (bundled pdf.js; OCR for scans) for the question finder
+js/remote.js      a phone as the laptop's camera (direct WebRTC link, paired with QR codes)
+vendor/qr/        QR code maker (qrcode-generator, MIT) and reader (jsQR, Apache-2.0)
 vendor/pdfjs/     PDF.js 3.11.174 (Apache-2.0), loaded only when a PDF is uploaded
 js/pdf.js         answer sheets as a PDF (vector, built-in Helvetica, no libraries)
 js/roster.js      pasted / recognized roster text → names (+ optional Form)
@@ -320,6 +322,7 @@ node tests/pdf-test.js            # PDF download: page size, text, every page sc
 node tests/roster-test.js         # roster text formats (CSV/spreadsheet/OCR lines, Form)
 node tests/e2e-roster.js          # roster import: text, duplicates, screenshot via file and paste
 node tests/camera-test.js         # live camera scanning with a fake webcam (needs ffmpeg)
+node tests/phone-test.js          # phone as camera: pair two browsers, scan on one, graded on the other
 ```
 
 ## Deploying
