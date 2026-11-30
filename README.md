@@ -243,7 +243,10 @@ questions have six choices).
 ## Data and privacy
 
 Everything (rosters, tests, keys, results, and the scanned images used for review)
-stays in this browser's storage on this device. Nothing is uploaded.
+stays in this browser's storage on this device. Student data never leaves your
+device. The site counts anonymous visits and feature use with
+[GoatCounter](https://www.goatcounter.com) (no cookies; no names, scores, titles or
+files, only events such as "sheet scanned").
 
 To scan on a phone with tests made on a laptop, use **Import/export → Export backup**, send
 the file to the phone (AirDrop, email, Drive), and **Import** it there. Do the

@@ -9,6 +9,12 @@
   const uiState = {}; // per-test view state that shouldn't be saved
   const ui = (t) => uiState[t.id] || (uiState[t.id] = {});
   const ttl = (t) => (t.title && t.title.trim()) || "Untitled test";
+  // Anonymous usage counts (GoatCounter, no cookies): a fixed event name
+  // only, never names, titles, scores, codes or file contents. Not counted
+  // on localhost, and nothing breaks if the counter is blocked.
+  function track(name) {
+    try { const gc = window.goatcounter; if (gc && gc.count) gc.count({ path: name, title: name, event: true }); } catch (e) { /* ignore */ }
+  }
   // "Hide individual scores" on Results, for showing the page to a class. Kept on
   // this device (until switched off) so a reload doesn't reveal the scores.
   const HIDE_KEY = "multigrader.hideScores";
@@ -177,10 +183,11 @@
         ${noClasses ? `<div class="notice">Tip: <a href="#/classes">add a class</a> so you can print sheets with student names.</div>` : ""}
         <div class="test-list">${tests.map(testCard).join("")}</div>`}
     `;
-    $("#new-test").onclick = () => { const t = St.addTest(); location.hash = `#/test/${t.id}/build`; };
+    $("#new-test").onclick = () => { const t = St.addTest(); track("test-created"); location.hash = `#/test/${t.id}/build`; };
     $$("[data-dup]").forEach((b) => (b.onclick = async () => {
       const src = St.getTest(b.dataset.dup);
       const t = St.duplicateTest(src);
+      track("test-duplicated");
       // the copy keeps the uploaded test file too
       const f = await St.getImage("file:" + src.id).catch(() => null);
       if (f) await St.putImage("file:" + t.id, f).catch(() => {});
@@ -950,6 +957,7 @@
         tex = { kind: "tex", name: f.name, text, full: MGLatex.parse(text) };
       }
       ui(t).tex = tex;
+      track("file-uploaded-" + tex.kind + (tex.ocr ? "-scan" : ""));
       // A new test takes its format from the file; one that already has a
       // key keeps its format, and the file's questions are matched to it.
       const auto = canSetFormat(t);
@@ -1085,6 +1093,7 @@
       // key MultiGrader grades with can't drift apart.
       if (dl) dl.onclick = async () => {
         const ok = await (ui(t).tex.kind === "docx" ? downloadVersionDocx(t, v) : downloadVersionTex(t, v));
+        if (ok) track("version-file-" + ui(t).tex.kind);
         if (!ok || verLocked(t, v)) return;
         t.versionLocks = t.versionLocks || {};
         t.versionLocks[v] = true;
@@ -1244,6 +1253,7 @@
       btn.textContent = "Making PDF…";
       try {
         const blob = await MGPdf.sheetsToPDF(sheetOpts().map((o) => L.sheetOps(t, o)), { title: `${ttl(t)} — answer sheets` });
+        track("answer-sheets-pdf");
         const name = `${safeFileName(ttl(t))} - answer sheets.pdf`;
         const a = document.createElement("a");
         a.href = URL.createObjectURL(blob);
@@ -1488,6 +1498,7 @@
           else { pages.push(L.gradedSheetOps(t, o)); drawn++; }
         }
         const blob = await MGPdf.sheetsToPDF(pages, { title: `${ttl(t)} — graded copies` });
+        track("graded-copies-pdf");
         const a = document.createElement("a");
         a.href = URL.createObjectURL(blob);
         a.download = `${safeFileName(ttl(t))} - graded copies.pdf`;
@@ -1518,6 +1529,7 @@
       lines.push(["", "KEY", ...(hasForm ? [""] : []), "", ...(hasV ? ["A"] : []), "", "", "", ...fk.map(quick)]);
       const csv = lines.map((l) => l.map((v) => /[",\n]/.test(v) ? `"${String(v).replace(/"/g, '""')}"` : v).join(",")).join("\n");
       download(`${safeFileName(ttl(t))} results.csv`, csv, "text/csv");
+      track("results-csv");
     };
   }
 
@@ -1690,6 +1702,7 @@
       const name = prompt("Class name (e.g. “Algebra II – Period 3”)");
       if (!name) return;
       const c = St.addClass(name.trim());
+      track("class-created");
       location.hash = `#/classes/${c.id}`;
     };
     if (cls) renderClassEditor(cls);
@@ -1773,6 +1786,7 @@
       $("#imp-swap").onclick = () => { rows.forEach((r) => ([r.first, r.last] = [r.last, r.first])); renderPreview(fromImage); };
       $("#imp-clear").onclick = () => { rows = []; $("#c-paste").value = ""; status(""); renderPreview(); };
       $("#imp-add").onclick = () => {
+        track("roster-imported");
         const add = rows.filter((r) => r.include && (r.first || r.last));
         for (const r of add) cls.students.push({ id: St.uid(), first: r.first, last: r.last, ...(r.form ? { form: r.form } : {}) });
         cls.updatedAt = St.now(); St.save();
@@ -2073,6 +2087,7 @@
       return { ok: true, msg, keyCheck: true };
     }
     const { scan, replaced } = St.saveScan(t, res);
+    track("sheet-scanned");
     if (res.rectified) grayToBlob(res.rectified).then((b) => b && St.putImage(scan.id, b));
     const g = St.grade(t, scan);
     const f = scan.studentId ? St.findStudent(scan.studentId) : null;
@@ -2181,6 +2196,7 @@
       btn.disabled = true;
       try {
         const text = await St.exportBackup({ images: $("#d-images").checked });
+        track("backup-exported");
         download(`multigrader-backup-${St.today()}.json`, text, "application/json");
       } finally { btn.disabled = false; }
     };

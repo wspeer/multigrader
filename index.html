@@ -33,5 +33,16 @@
   <script src="js/pdf.js"></script>
   <script src="js/ocr.js"></script>
   <script src="js/app.js"></script>
+  <!-- Anonymous visit counts (GoatCounter: no cookies, no student data), on the
+       published site only (not local copies or tests). -->
+  <script>
+    if (location.protocol === "https:" && !/^(localhost|127\.|\[::1\])/.test(location.hostname)) {
+      const gc = document.createElement("script");
+      gc.async = true;
+      gc.dataset.goatcounter = "https://multigrader.goatcounter.com/count";
+      gc.src = "https://gc.zgo.at/count.js";
+      document.head.appendChild(gc);
+    }
+  </script>
 </body>
 </html>
