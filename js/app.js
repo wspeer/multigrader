@@ -167,7 +167,7 @@
       </div>
       ${tests.length === 0 ? `
         <div class="card hero">
-          <h2>Grade multiple-choice tests with your camera</h2>
+          <h2>Grade multiple-choice tests with your webcam</h2>
           <ol class="steps">
             <li><a href="#/classes">Add a class</a>${noClasses ? "" : " ✓"}</li>
             <li>Upload and build a test and answer key.</li>
