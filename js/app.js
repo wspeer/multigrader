@@ -1876,7 +1876,7 @@
             <div id="flash" class="flash"></div>
           </div>
           <div id="scan-status" class="scan-status">${t ? `Scan the sheets for <strong>${esc(ttl(t))}</strong>, in any order.` : "Any sheet from any of your tests can be scanned here, in any order; each sheet's code tells MultiGrader which test and student it is."}</div>
-          ${secure && window.RTCPeerConnection ? `<p class="phone-row"><button type="button" class="linkish small" id="phone-pair">Use a phone as the camera</button></p><div id="phone-panel" class="phone-panel hidden"></div>` : ""}
+          ${secure && window.RTCPeerConnection && phoneCameraOn() ? `<p class="phone-row"><button type="button" class="linkish small" id="phone-pair">Use a phone as the camera</button></p><div id="phone-panel" class="phone-panel hidden"></div>` : ""}
           <details class="help">
             <summary>Tips for clean scans</summary>
             <ul>
@@ -1908,6 +1908,12 @@
    * Phone (#/phone/…): its own camera view; sheets it reads are sent to the
    * laptop, which saves and grades them and sends back who it was. The
    * phone keeps nothing. See js/remote.js. */
+  // Hidden for now: the link shows only when this device's storage has
+  // multigrader.phoneCamera = "1" (the tests set it). To offer it to
+  // everyone again, make this return true.
+  function phoneCameraOn() {
+    try { return localStorage.getItem("multigrader.phoneCamera") === "1"; } catch (e) { return false; }
+  }
   let pairing = null;   // laptop side
   let phoneSide = null; // phone side
   const qrCanvas = document.createElement("canvas");

@@ -78,8 +78,13 @@ const readSvgQR = async (sel) => {
   const errors = [];
   lp.on("pageerror", (e) => errors.push("laptop: " + e.message));
   await lp.goto(base + `/#/test/${made.test.id}/scan`);
+  await lp.waitForSelector("#cam-start");
+  assert(!(await lp.$("#phone-pair")), "the phone link is hidden by default");
+  // Turned on for this device (hidden switch), then the link shows.
+  await lp.evaluate(() => localStorage.setItem("multigrader.phoneCamera", "1"));
+  await lp.reload();
   await lp.waitForSelector("#phone-pair");
-  assert(/Use a phone as the camera/.test(await lp.textContent("#phone-pair")), "Scan tab: a quiet 'Use a phone as the camera' link");
+  assert(/Use a phone as the camera/.test(await lp.textContent("#phone-pair")), "with the switch on: the 'Use a phone as the camera' link");
   await lp.click("#phone-pair");
   await lp.waitForSelector("#phone-panel .qr svg", { timeout: 20000 });
   assert(await lp.evaluate(() => !!(window.MGStore && document.querySelector("#video-wrap:not(.hidden)"))), "the laptop's webcam starts (it reads the phone's reply)");
