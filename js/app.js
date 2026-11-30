@@ -178,7 +178,15 @@
         <div class="test-list">${tests.map(testCard).join("")}</div>`}
     `;
     $("#new-test").onclick = () => { const t = St.addTest(); location.hash = `#/test/${t.id}/build`; };
-    $$("[data-dup]").forEach((b) => (b.onclick = () => { const t = St.duplicateTest(St.getTest(b.dataset.dup)); toast("Duplicated — edit the copy's format or key."); location.hash = `#/test/${t.id}/build`; }));
+    $$("[data-dup]").forEach((b) => (b.onclick = async () => {
+      const src = St.getTest(b.dataset.dup);
+      const t = St.duplicateTest(src);
+      // the copy keeps the uploaded test file too
+      const f = await St.getImage("file:" + src.id).catch(() => null);
+      if (f) await St.putImage("file:" + t.id, f).catch(() => {});
+      toast("Duplicated — edit the copy's format or key.");
+      location.hash = `#/test/${t.id}/build`;
+    }));
     $$("[data-del]").forEach((b) => (b.onclick = () => {
       const t = St.getTest(b.dataset.del);
       const n = St.scansFor(t).length;
@@ -295,6 +303,7 @@
     renderKey(t);
     renderVersions(t);
     updatePreview(t);
+    restoreFile(t);
   }
 
   function formatLocked(t) { return St.isPrinted(t); }
@@ -808,6 +817,42 @@
   const stillFromFile = (t, tex) => tex.appliedSig === formatSig(t.sections) && tex.appliedKey === JSON.stringify(St.flatKey(t));
   const canSetFormat = (t) => !formatLocked(t) && !St.flatKey(t).some(Boolean) && !(t.versionOrders && Object.keys(t.versionOrders).length);
 
+  /* The uploaded Word or LaTeX file is kept on this device (with the test's
+   * scanned images), so versions can be downloaded after leaving the page. */
+  const fileKey = (t) => "file:" + t.id;
+  function rememberFile(t, tex, f) {
+    if (tex.kind === "pdf") { // used for the format only
+      if (t.srcFile) { St.deleteImage(fileKey(t)); delete t.srcFile; saveSoon(t); }
+      return;
+    }
+    St.putImage(fileKey(t), f).catch(() => {});
+    t.srcFile = { name: tex.name, sel: tex.sel };
+    saveSoon(t);
+  }
+  async function restoreFile(t) {
+    if (ui(t).tex || !t.srcFile) return;
+    const blob = await St.getImage(fileKey(t)).catch(() => null);
+    if (!blob || ui(t).tex) return;
+    let tex;
+    try {
+      if (/\.docx$/i.test(t.srcFile.name)) {
+        const doc = await MGDocx.open(await blob.arrayBuffer());
+        tex = { kind: "docx", name: t.srcFile.name, doc, found: MGDocx.findItems(doc) };
+      } else {
+        const text = await blob.text();
+        tex = { kind: "tex", name: t.srcFile.name, text, full: MGLatex.parse(text) };
+      }
+    } catch (e) { return; }
+    const nums = new Set(srcItems(tex).map((it) => it.num));
+    tex.sel = (t.srcFile.sel || []).filter((n) => nums.has(n));
+    if (!tex.sel.length) tex.sel = guessSel(srcItems(tex), L.questionChoices(t).length);
+    srcParse(tex);
+    tex.appliedSig = formatSig(t.sections);
+    tex.appliedKey = JSON.stringify(St.flatKey(t));
+    ui(t).tex = tex;
+    if (location.hash === `#/test/${t.id}/build`) { renderUpload(t); renderFormat(t); renderVersions(t); }
+  }
+
   function refreshAll(t) { renderUpload(t); renderFormat(t); renderKey(t); renderVersions(t); updatePreview(t); }
 
   function renderUpload(t) {
@@ -910,6 +955,7 @@
       const auto = canSetFormat(t);
       tex.sel = guessSel(srcItems(tex), auto ? null : L.questionChoices(t).length);
       srcParse(tex);
+      rememberFile(t, tex, f);
       if (auto && tex.parsed.questions.length) {
         const r = applyDetected(t);
         toast(`Question format set from the file: ${fmtText(r.secs)}.`);
@@ -926,6 +972,7 @@
       const follow = !formatLocked(t) && (stillFromFile(t, tex) || canSetFormat(t));
       tex.sel = parseNumRanges(ss.value).filter((n) => nums.has(n));
       srcParse(tex);
+      if (t.srcFile && t.srcFile.name === tex.name) { t.srcFile.sel = tex.sel; saveSoon(t); }
       if (follow && tex.parsed.questions.length) applyDetected(t);
       else {
         const chk2 = texCheck(t);

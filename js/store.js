@@ -116,6 +116,7 @@
     db.scans = db.scans.filter((s) => s.testId !== t.id);
     db.tests = db.tests.filter((x) => x.id !== t.id);
     ids.forEach(deleteImage);
+    deleteImage("file:" + t.id); // the test's uploaded Word/LaTeX file
     save();
   }
 
@@ -494,6 +495,6 @@
     gradeAs, scanVersion, shownFlag, flagCount,
     isPrinted, resetFormat, sheetFor, newBlankSheet, sheetInfo,
     scansFor, effectiveResponse, grade, saveScan, deleteScan,
-    putImage, getImage, exportJSON, importJSON, exportBackup, importBackup, imageStats, eraseAll,
+    putImage, getImage, deleteImage, exportJSON, importJSON, exportBackup, importBackup, imageStats, eraseAll,
   };
 })(window);

@@ -92,7 +92,7 @@ async function makeTestPdf(scan, keyed) {
   const srv = await serve();
   const base = `http://localhost:${srv.address().port}`;
   const browser = await chromium.launch();
-  const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 }, acceptDownloads: true });
   const page = await ctx.newPage();
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
@@ -200,6 +200,15 @@ async function makeTestPdf(scan, keyed) {
   await page.waitForSelector(".ver-block[data-v='B'] [data-texdl]:not([disabled])");
   assert(/\.tex/.test(await page.textContent(".ver-block[data-v='B'] [data-texdl]")) && !!(await page.$("#tex-fixed")), "Versions card: download button and keep-in-place box");
 
+
+  // ---- the uploaded file is remembered: after a reload, versions can still be downloaded ----
+  await page.reload();
+  await page.waitForSelector(".ver-block[data-v='B'] [data-texdl]:not([disabled])", { timeout: 15000 });
+  await page.selectOption("#v-count", "4");
+  await page.waitForSelector(".ver-block[data-v='D'] [data-texdl]:not([disabled])");
+  assert(/parts\.tex: found 5 numbered questions/.test(await card()) && (await page.inputValue("#src-sel")) === "1–5", "after reloading: the file and its question list are back, and Version D can be downloaded");
+  const [dlD] = await Promise.all([page.waitForEvent("download"), page.click(".ver-block[data-v='D'] [data-texdl]")]);
+  assert(dlD.suggestedFilename() === "parts-version-D.tex", "Version D downloads: " + dlD.suggestedFilename());
 
   // ---- PDF: the question format from a PDF's text ----
   await page.evaluate(`window.__makeTestPdf = ${makeTestPdf.toString()}`);

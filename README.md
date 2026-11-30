@@ -173,7 +173,8 @@ already set, and it's written as a comment at the top of the file.
 - The number of questions found must match the test's format; the list of
   what was found is shown so you can check it. Answer choices aren't shuffled,
   only questions.
-- The uploaded file is kept only until you leave the page. Comments, `verbatim`
+- The uploaded file is kept with the test on this device (not in backups), so
+  you can come back later and download more versions. Comments, `verbatim`
   and `\verb` are ignored when looking for questions. Questions pulled in with
   `\input{…}` aren't seen, so upload a single combined file.
 
@@ -215,7 +216,7 @@ MultiGrader.
   a page over, which can leave a nearly empty page.
 - Older `.doc` files must be saved as `.docx` first (**File → Save As → Word
   Document**); equations and pictures are kept. The file is read in the browser
-  and kept only until you leave the page.
+  and kept with the test on this device.
 
 - Results can be filtered by version.
 
