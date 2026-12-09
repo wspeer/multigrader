@@ -709,7 +709,7 @@
     const p = tex.full;
     if (p.error) return [];
     const cls = MGLatex.classify(tex.text, p);
-    return p.questions.map((q, i) => ({ ...q, num: i + 1, mc: cls[i].mc, kind: cls[i].kind, letters: cls[i].letters }));
+    return p.questions.map((q, i) => ({ ...q, num: i + 1, mc: cls[i].mc, kind: cls[i].kind, letters: cls[i].letters, exact: cls[i].exact, custom: cls[i].custom, points: cls[i].points }));
   }
   // The answer-sheet questions chosen (file numbers), as questions with groups.
   function srcParse(tex) {
@@ -748,6 +748,9 @@
     const macroMax = {};
     for (const q of qs) for (const k of q.key || []) if (/^[A-F]$/.test(k) && q.keyMacro) macroMax[q.keyMacro] = Math.max(macroMax[q.keyMacro] || 0, "ABCDEF".indexOf(k) + 1);
     let types = qs.map((q) => {
+      // "% multigrader: …" comments say exactly.
+      if (q.exact && q.custom) return "custom:" + q.custom;
+      if (q.exact && q.letters >= 2) return LETTER_TYPES[q.letters];
       if (q.kind) return q.kind;
       if (q.choices >= 2) return LETTER_TYPES[Math.min(6, q.choices)];
       // Choices listed once in the part's instructions ("(A) … (B) … (C)").
@@ -772,17 +775,20 @@
     // questions among five-choice ones is one A–E section.
     const LETTERS = ["AB", "AC", "AD", "AE", "AF"];
     const widest = {};
-    qs.forEach((q, i) => { if (LETTERS.includes(types[i])) widest[q.block] = Math.max(widest[q.block] || 0, LETTERS.indexOf(types[i])); });
-    types = types.map((ty, i) => (LETTERS.includes(ty) ? LETTERS[widest[qs[i].block]] : ty));
+    qs.forEach((q, i) => { if (!q.exact && LETTERS.includes(types[i])) widest[q.block] = Math.max(widest[q.block] || 0, LETTERS.indexOf(types[i])); });
+    types = types.map((ty, i) => (!qs[i].exact && LETTERS.includes(ty) ? LETTERS[widest[qs[i].block]] : ty));
     const out = [];
-    for (const ty of types) {
+    types.forEach((ty, i) => {
       const last = out[out.length - 1];
-      if (last && last.type === ty) last.count++; else out.push({ type: ty, count: 1 });
-    }
+      const points = qs[i].points != null ? qs[i].points : 1;
+      const [type, custom] = ty.startsWith("custom:") ? ["custom", ty.slice(7)] : [ty, undefined];
+      if (last && last.type === type && last.custom === custom && last.points === points) last.count++;
+      else out.push({ type, custom, points, count: 1 });
+    });
     return out;
   }
   const typeName = (ty) => (L.PRESETS.find((p) => p.id === ty) || {}).name || ty;
-  const fmtText = (secs) => secs.map((x) => `${x.count} × ${typeName(x.type)}`).join(", ");
+  const fmtText = (secs) => secs.map((x) => `${x.count} × ${x.type === "custom" ? x.custom : typeName(x.type)}${x.points != null && x.points !== 1 ? ` (${x.points} points each)` : ""}`).join(", ");
   const formatSig = (secs) => secs.map((x) => `${x.count}${x.type === "custom" ? "custom:" + x.custom : x.type}`).join(",");
 
   /* Set the test's question format to the one found in the file. When the
@@ -790,7 +796,7 @@
   function applyDetected(t) {
     const tex = ui(t).tex;
     const secs = detectFormat(tex);
-    t.sections = secs.map((x) => ({ id: St.uid(), count: x.count, type: x.type, points: 1, key: [] }));
+    t.sections = secs.map((x) => ({ id: St.uid(), count: x.count, type: x.type, custom: x.custom, points: x.points != null ? x.points : 1, key: [] }));
     delete t.versionOrders; delete t.versionLocks; delete t.fixedQuestions; delete t.texBlocks;
     if (ui(t).undo) delete ui(t).undo;
     const chk = texCheck(t);

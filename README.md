@@ -104,6 +104,20 @@ takes your test (Version A) as `.docx`, `.tex` or `.pdf`:
   file suggests, with **Use the format from the file** to go back to it. A test
   that already has a key keeps its format when you upload; the file is matched
   to it instead.
+- **Saying it exactly (LaTeX):** a comment line `% multigrader: …` before a
+  question sets the bubbles for it and every question after it, until the
+  next such line, overriding any guess. It's a comment, so the printed test
+  doesn't change, and it stays in place when versions are shuffled.
+
+  | Comment | Answer sheet |
+  |---|---|
+  | `% multigrader: A-C` (or `A-B` … `A-F`, `4 choices`) | lettered bubbles |
+  | `% multigrader: T/F` | True / False |
+  | `% multigrader: ASN` | Always / Sometimes / Never |
+  | `% multigrader: Y/N` | Yes / No |
+  | `% multigrader: custom PQR` | other single-character choices |
+  | `% multigrader: A-E, 2 points` | with points per question (any of the above) |
+  | `% multigrader: free response` | not on the answer sheet (stays in place) |
 - Where a file doesn't write out each question's choices (a LaTeX macro with
   the answer only), the letters listed in that part's instructions are used
   ("bubble (A) if…, (B) if…, or (C) if…" → A–C; "arrows labeled A–E" → A–E);

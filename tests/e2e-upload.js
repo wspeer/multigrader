@@ -174,6 +174,35 @@ async function makeTestPdf(scan, keyed) {
   assert((await page.evaluate(() => MGStore.flatKey(MGStore.db.tests[0]).join(","))) === ",,B,A,D", "\\CorrectChoice answers filled in");
   assert(/Numbering on the answer sheet: Q1–4 = file 1–4, Q5 = file 6/.test(await card()), "file and answer-sheet numbering shown");
 
+  // ---- LaTeX: "% multigrader: ..." comments say exactly what each part is ----
+  const DIRECTIVE_TEX = String.raw`\documentclass{exam}
+\newcommand\MCQuestion[2]{#2}
+\begin{document}
+\begin{questions}
+% multigrader: T/F
+\question\MCQuestion{T}{A square is a rectangle.}
+\question\MCQuestion{F}{Every rhombus is a square.}
+% multigrader: A-C, 2 points
+\fullwidth{Choose (A) positive, (B) negative, (C) zero, (D) undefined.}
+\question\MCQuestion{B}{$f_x(R)$}
+\question\MCQuestion{A}{$f_y(T)$}
+% multigrader: free response
+\question Prove the theorem.
+% multigrader: A-E
+\question\MCQuestion{D}{the direction of $\nabla g$}
+% multigrader: custom PQR
+\question\MCQuestion{Q}{Pick one}
+\end{questions}
+\end{document}
+`;
+  await newTest();
+  await page.setInputFiles("#tex-in", { name: "directives.tex", mimeType: "text/x-tex", buffer: Buffer.from(DIRECTIVE_TEX) });
+  await page.waitForFunction(() => /as found in the file/.test(document.querySelector("#upload-card").textContent));
+  const dsecs = await page.evaluate(() => MGStore.db.tests[0].sections.map((x) => `${x.count}${x.type === "custom" ? x.custom : x.type}@${x.points}`).join(","));
+  assert(dsecs === "2TF@1,2AC@2,1AE@1,1PQR@1", "directives set the sections exactly (A–C despite '(D) undefined' in the text; 2 points; custom PQR): " + dsecs);
+  assert((await page.inputValue("#src-sel")) === "1–4, 6–7", "'free response' leaves question 5 off the answer sheet");
+  assert((await page.evaluate(() => MGStore.flatKey(MGStore.db.tests[0]).join(","))) === "T,F,B,A,D,Q", "key filled from the macros");
+
   // ---- LaTeX: answer-only macros, choices listed once in each part's instructions ----
   const PARTS_TEX = String.raw`\documentclass{exam}
 \newcommand\MCQuestion[2]{#2}

@@ -301,9 +301,41 @@
     return n >= 2 ? n : 0;
   }
 
+  /* Exact instructions in a comment line before the questions they apply to
+   * (until the next one):
+   *   % multigrader: A-C              lettered choices A–C (A-B … A-F)
+   *   % multigrader: T/F              true/false (also ASN, Y/N)
+   *   % multigrader: custom PQR       other single-character choices
+   *   % multigrader: A-E, 2 points    points per question
+   *   % multigrader: free response    not on the answer sheet
+   * Returns null if the line isn't one. */
+  function directive(line) {
+    const m = line.match(/^\s*%+\s*multigrader\s*:\s*(.*)$/i);
+    if (!m) return null;
+    let t = m[1].trim();
+    const d = { kind: null, letters: 0, custom: null, skip: false, points: null };
+    const pts = t.match(/[,;]?\s*(\d+(?:\.\d+)?)\s*(?:points?|pts?)\b/i);
+    if (pts) { d.points = +pts[1]; t = t.replace(pts[0], "").trim(); }
+    if (/^(?:free[- ]?response|written|skip|none|not on (?:the )?(?:answer )?sheet|essay)\b/i.test(t)) d.skip = true;
+    else if (/^(?:t\s*\/?\s*f|true\s*(?:\/|or|-)\s*false)\b/i.test(t)) d.kind = "TF";
+    else if (/^(?:a\s*\/?\s*s\s*\/?\s*n|always\b.*\bnever)\b/i.test(t)) d.kind = "ASN";
+    else if (/^(?:y\s*\/?\s*n|yes\s*(?:\/|or|-)\s*no)\b/i.test(t)) d.kind = "YN";
+    else if (/^custom\s+([A-Za-z0-9]{2,6})\b/i.test(t)) d.custom = t.match(/^custom\s+([A-Za-z0-9]{2,6})/i)[1].toUpperCase();
+    else {
+      const r = t.match(/^(?:\(?A\)?\s*(?:-+|–|—|through|to)\s*\(?([B-F])\)?|(\d)\s*choices?)\b/i);
+      if (r) d.letters = r[1] ? "ABCDEF".indexOf(r[1].toUpperCase()) + 1 : Math.min(6, Math.max(2, +r[2]));
+      else return null;
+    }
+    return d;
+  }
+
   function classify(src, parsed) {
     const qs = parsed.questions || [];
-    let ctx = null, kind = null, letters = 0;
+    let ctx = null, kind = null, letters = 0, dir = null;
+    // The last directive comment between the previous question and this one.
+    const readDirective = (text) => {
+      for (const line of text.split("\n")) { const d = directive(line); if (d) dir = d; }
+    };
     const read = (text) => {
       const t = text.replace(/%.*$/gm, "");
       if (!t.trim()) return;
@@ -319,7 +351,11 @@
       else if (MC_RE.test(t)) { ctx = "mc"; kind = null; }
     };
     const out = qs.map((q, i) => {
-      read(src.slice(i ? qs[i - 1].bodyEnd : 0, q.start));
+      const between = src.slice(i ? qs[i - 1].bodyEnd : 0, q.start);
+      read(between);
+      readDirective(between);
+      // An exact instruction wins over every guess.
+      if (dir) return { exact: true, kind: dir.kind, letters: dir.letters, custom: dir.custom, points: dir.points, mc: !dir.skip, marked: !dir.skip, ctx };
       const macro = q.keyMacro || "";
       const keys = q.key || [];
       let k = /^(?:TF|TrueFalse)/i.test(macro) ? "TF" : /ASN|AlwaysSometimesNever/i.test(macro) ? "ASN" : /^(?:YN|YesNo)/i.test(macro) ? "YN" : null;
@@ -329,8 +365,10 @@
       return { kind: k, ctx, marked, letters: k ? 0 : letters };
     });
     const any = out.some((x) => x.marked);
-    return out.map((x) => ({ kind: x.kind, letters: x.letters, mc: x.ctx === "essay" ? false : any ? x.marked || x.ctx === "mc" : true }));
+    return out.map((x) => x.exact
+      ? { kind: x.kind, letters: x.letters, custom: x.custom, points: x.points, exact: true, mc: x.mc }
+      : { kind: x.kind, letters: x.letters, mc: x.ctx === "essay" ? false : any ? x.marked || x.ctx === "mc" : true });
   }
 
-  root.MGLatex = { parse, reorder, relabel, classify };
+  root.MGLatex = { parse, reorder, relabel, classify, directive };
 })(typeof window !== "undefined" ? window : globalThis);
