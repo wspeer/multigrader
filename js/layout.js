@@ -59,6 +59,12 @@
     { id: "YN", name: "Yes / No", choices: ["Y", "N"] },
   ];
 
+  /* The number printed for the first question (1 unless the test says). */
+  function firstNumber(test) {
+    const n = parseInt(test && test.startNum, 10);
+    return n >= 1 && n <= 999 ? n : 1;
+  }
+
   function sectionChoices(section) {
     if (section.type === "custom") {
       const chars = Array.from((section.custom || "").toUpperCase().replace(/[^A-Z0-9]/g, ""));
@@ -147,7 +153,7 @@
           cx: x + LABEL_W + PITCH_X / 2 + k * PITCH_X,
           cy,
         }));
-        questions.push({ index: i, num: i + 1, col: ci, row, x, cy, bubbles });
+        questions.push({ index: i, num: firstNumber(test) + i, col: ci, row, x, cy, bubbles });
       }
       x += col.width + gap;
     });
@@ -525,6 +531,7 @@
     SHEET_KEY,
     PRESETS,
     sectionChoices,
+    firstNumber,
     questionChoices,
     layoutSignature,
     versionLabels,

@@ -36,6 +36,13 @@ stored in your browser on your device.
 
    A tag on each multi-letter row switches between the two.
 
+   Numbering starts at 1. For a test that continues another part's numbering,
+   set **First question number** (under the sections), say to 19: the answer
+   sheet, key, versions, results and CSV all count from 19. An uploaded file
+   sets it from its first answer-sheet question, including LaTeX that starts the
+   count with `\setcounter{question}{18}`, `\setcounter{enumi}{18}` or
+   `\begin{enumerate}[start=19]`.
+
    To reuse a layout, **Copy the format of another test** (under the format;
    not shown once a test file is uploaded)
    copies its sections, points and number of versions; the key stays empty.

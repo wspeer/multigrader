@@ -269,6 +269,64 @@ async function makeTestPdf(scan, keyed) {
   const [dlD] = await Promise.all([page.waitForEvent("download"), page.click(".ver-block[data-v='D'] [data-texdl]")]);
   assert(dlD.suggestedFilename() === "parts-version-D.tex", "Version D downloads: " + dlD.suggestedFilename());
 
+  // ---- numbering that starts at 19: from the file, or typed in ----
+  const START_TEX = String.raw`\documentclass{exam}
+\begin{document}
+\begin{questions}
+\setcounter{question}{18}
+\question Pick one.
+\begin{choices} \choice 1 \CorrectChoice 2 \choice 3 \choice 4 \end{choices}
+\question Pick another.
+\begin{choices} \CorrectChoice 1 \choice 2 \choice 3 \choice 4 \end{choices}
+\question And one more.
+\begin{choices} \choice 1 \choice 2 \choice 3 \CorrectChoice 4 \end{choices}
+\end{questions}
+\end{document}
+`;
+  const sheetNums = () => page.evaluate(() => MGLayout.computeLayout(MGStore.db.tests[0]).questions.map((q) => q.num).join(","));
+  const keyNums = () => page.$$eval("#key-grid .qn", (x) => x.map((e) => e.textContent.trim()).join(","));
+  await newTest();
+  await page.setInputFiles("#tex-in", { name: "part2.tex", mimeType: "text/x-tex", buffer: Buffer.from(START_TEX) });
+  await page.waitForFunction(() => /as found in the file/.test(document.querySelector("#upload-card").textContent));
+  assert((await page.inputValue("#src-sel")) === "19–21", "\\setcounter{question}{18}: the file's questions are 19–21");
+  assert((await page.inputValue("#t-start")) === "19" && (await sheetNums()) === "19,20,21", "the answer sheet starts at 19");
+  assert((await keyNums()) === "19,20,21" && (await page.evaluate(() => MGStore.flatKey(MGStore.db.tests[0]).join(""))) === "BAD", "key rows numbered 19–21, filled from the file");
+  assert(!/Numbering on the answer sheet/.test(await card()), "numbers match the file, so no numbering note");
+  assert(/19–21/.test(await page.textContent("#format")), "question format shows 19–21");
+  await page.selectOption("#v-count", "2");
+  await page.waitForSelector(".ver-block[data-v='B'] .ver-order");
+  assert(/19/.test(await page.inputValue(".ver-block[data-v='B'] .ver-order")) && !/\b1\b/.test(await page.inputValue(".ver-block[data-v='B'] .ver-order")), "version order uses 19–21: " + (await page.inputValue(".ver-block[data-v='B'] .ver-order")));
+  await page.fill(".ver-block[data-v='B'] .ver-order", "21, 19, 20");
+  await page.dispatchEvent(".ver-block[data-v='B'] .ver-order", "input");
+  await page.waitForTimeout(300);
+  const vB = await page.evaluate(() => JSON.stringify(Object.values((MGStore.db.tests[0].versionOrders || {}).B || {})[0]));
+  assert(vB === "[2,0,1]", "typing 21, 19, 20 gives the order (stored from 0): " + vB);
+  const [dl19] = await Promise.all([page.waitForEvent("download"), page.click(".ver-block[data-v='B'] [data-texdl]")]);
+  const tex19 = fs.readFileSync(await dl19.path(), "utf8");
+  assert(/\\setcounter\{question\}\{18\}/.test(tex19) && tex19.indexOf("And one more") < tex19.indexOf("Pick one"), "Version B's file keeps the count at 19 and has the new order");
+  // Typed in, for a test without a file.
+  await newTest();
+  await page.fill("#t-start", "31");
+  await page.dispatchEvent("#t-start", "change");
+  assert((await page.evaluate(() => MGStore.db.tests[0].startNum)) === 31 && (await sheetNums()).startsWith("31,32"), "typing 31: the answer sheet starts at 31");
+  assert((await keyNums()).startsWith("31,32"), "and the key rows too");
+  await page.fill("#t-start", "0");
+  await page.dispatchEvent("#t-start", "change");
+  assert((await page.inputValue("#t-start")) === "1" && (await sheetNums()).startsWith("1,2"), "0 is not allowed: back to 1");
+  // enumerate with start=19
+  const ENUM_TEX = String.raw`\documentclass{article}
+\begin{document}
+\begin{enumerate}[start=19]
+\item Pick one. (A) 1 (B) 2 (C) 3 (D) 4
+\item Pick another. (A) 1 (B) 2 (C) 3 (D) 4
+\end{enumerate}
+\end{document}
+`;
+  await newTest();
+  await page.setInputFiles("#tex-in", { name: "enum.tex", mimeType: "text/x-tex", buffer: Buffer.from(ENUM_TEX) });
+  await page.waitForFunction(() => /found/.test(document.querySelector("#upload-card").textContent));
+  assert((await page.inputValue("#t-start")) === "19" && (await sheetNums()) === "19,20", "\\begin{enumerate}[start=19]: the sheet starts at 19");
+
   // ---- PDF: the question format from a PDF's text ----
   await page.evaluate(`window.__makeTestPdf = ${makeTestPdf.toString()}`);
   const pdfB64 = await page.evaluate(() => window.__makeTestPdf(false));

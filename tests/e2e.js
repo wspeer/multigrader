@@ -324,6 +324,22 @@ function assert(cond, msg) { if (!cond) { throw new Error("ASSERT: " + msg); } c
     await page.click(".items [data-iq='0'][data-ic='F']");
   }
 
+  // ---- numbering that starts at 19 (a test continuing another part) ----
+  await page.evaluate(() => { MGStore.db.tests[0].startNum = 19; MGStore.save(); });
+  await page.reload();
+  await page.waitForSelector(".items tbody tr");
+  assert((await page.textContent(".items tbody tr td")).trim() === "19", "item analysis: the first question is numbered 19");
+  await page.click(".items [data-iq='0'][data-ic='F']");
+  await page.waitForSelector(".who-row");
+  assert(/Q19: \d+ answered F/.test(await page.textContent(".who-row")), "the who-answered list says Q19");
+  await page.click(".items [data-iq='0'][data-ic='F']");
+  const [csv19] = await Promise.all([page.waitForEvent("download"), page.click("#r-csv")]);
+  const csvHead = fs.readFileSync(await csv19.path(), "utf8").split("\n")[0];
+  assert(/,Q19,Q20,/.test(csvHead) && !/,Q1,/.test(csvHead), "CSV columns start at Q19");
+  await page.evaluate(() => { delete MGStore.db.tests[0].startNum; MGStore.save(); });
+  await page.reload();
+  await page.waitForSelector(".items tbody tr");
+
   // ---- hide student scores (for showing the page to the class) ----
   const nItems = (await page.$$(".items tbody tr")).length;
   await page.click("#r-hide");

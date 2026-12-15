@@ -383,5 +383,19 @@
       : { kind: x.kind, letters: x.letters, mc: x.ctx === "essay" ? false : any ? x.marked || x.ctx === "mc" : true }), badDirective: x.bad }));
   }
 
-  root.MGLatex = { parse, reorder, relabel, classify, directive };
+  /* The number of the first question: 1, unless the file starts the count
+   * elsewhere before it (\setcounter{question}{18} in the exam class,
+   * \setcounter{enumi}{18} or \begin{enumerate}[start=19]). */
+  function firstNumber(src, parsed) {
+    const q = (parsed.questions || [])[0];
+    if (!q) return 1;
+    const before = src.slice(0, q.start).replace(/(^|[^\\])%.*$/gm, "$1");
+    let n = 1;
+    for (const m of before.matchAll(/\\setcounter\s*\{\s*(?:question|enumi)\s*\}\s*\{\s*(\d+)\s*\}|\\begin\s*\{enumerate\}\s*\[[^\]]*\bstart\s*=\s*(\d+)/g)) {
+      n = m[1] != null ? +m[1] + 1 : +m[2];
+    }
+    return n >= 1 && n <= 999 ? n : 1;
+  }
+
+  root.MGLatex = { parse, reorder, relabel, classify, directive, firstNumber };
 })(typeof window !== "undefined" ? window : globalThis);

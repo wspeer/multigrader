@@ -9,6 +9,9 @@
   const uiState = {}; // per-test view state that shouldn't be saved
   const ui = (t) => uiState[t.id] || (uiState[t.id] = {});
   const ttl = (t) => (t.title && t.title.trim()) || "Untitled test";
+  // Question numbers as printed (a test may start at, say, 19).
+  const qnum = (t, i) => L.firstNumber(t) + i;
+  const qspan = (t, r) => `${qnum(t, r.start)}${r.n > 1 ? "–" + qnum(t, r.end) : ""}`;
   // Anonymous usage counts (GoatCounter, no cookies): a fixed event name
   // only, never names, titles, scores, codes or file contents. Not counted
   // on localhost, and nothing breaks if the counter is blocked.
@@ -329,7 +332,7 @@
       <div class="sections">
         ${t.sections.map((s, i) => `
           <div class="sec-row" data-i="${i}">
-            <span class="sec-range">${ranges[i].n ? `Q${ranges[i].start + 1}${ranges[i].n > 1 ? "–" + (ranges[i].end + 1) : ""}` : "—"}</span>
+            <span class="sec-range">${ranges[i].n ? `Q${qspan(t, ranges[i])}` : "—"}</span>
             <label>Questions <input class="sec-count" type="number" min="1" max="${L.MAX_ROWS * 4}" value="${esc(s.count)}" ${locked ? "disabled" : ""}/></label>
             <label>Type <select class="sec-type" ${locked ? "disabled" : ""}>${opts(s)}</select></label>
             <label class="sec-custom-wrap ${s.type === "custom" ? "" : "hidden"}">Letters <input class="sec-custom" maxlength="8" placeholder="e.g. ABCD" value="${esc(s.custom || "")}" ${locked ? "disabled" : ""}/></label>
@@ -344,6 +347,10 @@
         <span class="muted small">Add section:</span>
         ${[["TF", "T/F"], ["ASN", "A/S/N"], ["AD", "A–D"], ["AE", "A–E"], ["custom", "Custom"]].map(([id, n]) => `<button class="btn small" data-add="${id}">+ ${n}</button>`).join("")}
       </div>`}
+      <div class="form-row first-num">
+        <label>First question number <input id="t-start" type="number" min="1" max="999" value="${L.firstNumber(t)}" ${locked ? "disabled" : ""}/></label>
+        <span class="muted small">for a test that continues another part's numbering, e.g. 19</span>
+      </div>
       <p id="format-summary" class="muted small"></p>
       ${!locked && !ui(t).tex && St.db.tests.some((x) => x !== t) ? `<div class="copy-format">
         <label>Copy the format of another test
@@ -390,11 +397,20 @@
       // Sections, points and number of versions; the key stays empty.
       t.sections = src.sections.map((x) => ({ id: St.uid(), count: x.count, type: x.type, custom: x.custom, points: x.points, key: [] }));
       t.versionCount = src.versionCount || 1;
+      t.startNum = L.firstNumber(src);
       delete t.versionOrders; delete t.versionLocks; delete t.fixedQuestions; delete t.texBlocks;
       if (ui(t).undo) delete ui(t).undo;
       saveSoon(t);
       renderFormat(t); renderKey(t); renderVersions(t); renderUpload(t); updatePreview(t);
       toast(`Copied the format of "${ttl(src)}": ${L.questionChoices(t).length} questions${L.versionLabels(t).length > 1 ? `, ${L.versionLabels(t).length} versions` : ""}. Enter this test's answer key below.`);
+    };
+    const ts = $("#t-start");
+    if (ts) ts.onchange = () => {
+      const n = Math.max(1, Math.min(999, parseInt(ts.value, 10) || 1));
+      ts.value = n;
+      if (n === L.firstNumber(t)) return;
+      t.startNum = n;
+      fmtChanged();
     };
     const un = $("#unlock");
     if (un) un.onclick = () => {
@@ -410,7 +426,7 @@
     const ranges = sectionRanges(t);
     $$(".sec-row").forEach((row, i) => {
       const r = ranges[i];
-      if (r) $(".sec-range", row).textContent = r.n ? `Q${r.start + 1}${r.n > 1 ? "–" + (r.end + 1) : ""}` : "—";
+      if (r) $(".sec-range", row).textContent = r.n ? `Q${qspan(t, r)}` : "—";
     });
     const nq = L.questionChoices(t).length;
     const pts = St.questionPoints(t).reduce((a, b) => a + b, 0);
@@ -460,12 +476,12 @@
       return `
         <div class="key-sec" data-si="${si}">
           <div class="key-sec-head">
-            <strong>Q${r.start + 1}${r.n > 1 ? "–" + (r.end + 1) : ""}</strong>
+            <strong>Q${qspan(t, r)}</strong>
             <span class="muted small">${esc(presetName(s))}</span>
             <input class="key-quick" spellcheck="false" autocomplete="off" placeholder="Type ${r.n} answers, e.g. ${ch.slice(0, 3).join("")}…" value="${esc(keyToQuick(s.key, r.n))}" />
           </div>
           <div class="key-rows">
-            ${Array.from({ length: r.n }, (_, i) => keyRow(r.start + i + 1, i, ch)).join("")}
+            ${Array.from({ length: r.n }, (_, i) => keyRow(qnum(t, r.start + i), i, ch)).join("")}
           </div>
         </div>`;
     }).join("");
@@ -526,7 +542,7 @@
   function versionKeyText(t, v) {
     const vk = St.versionKey(t, v);
     return sectionRanges(t).filter((r) => r.n).map((r) =>
-      `<span class="vk"><span class="muted">${r.start + 1}${r.n > 1 ? "–" + (r.end + 1) : ""}</span> <code>${esc(keyToQuick(vk.slice(r.start, r.end + 1), r.n) || "—")}</code></span>`
+      `<span class="vk"><span class="muted">${qspan(t, r)}</span> <code>${esc(keyToQuick(vk.slice(r.start, r.end + 1), r.n) || "—")}</code></span>`
     ).join(" ");
   }
 
@@ -617,13 +633,13 @@
     if (!out.ok) return out;
     p.questions.forEach((q, i) => {
       // Only a problem when students couldn't bubble a choice (a spare bubble does no harm).
-      if (q.choices && q.choices > qc[i].length) out.warnings.push(`Q${i + 1} has ${q.choices} answer choices in the file, but the test format gives it only ${qc[i].length} bubbles (${qc[i].join("")}).`);
+      if (q.choices && q.choices > qc[i].length) out.warnings.push(`Q${qnum(t, i)} has ${q.choices} answer choices in the file, but the test format gives it only ${qc[i].length} bubbles (${qc[i].join("")}).`);
       let letters = null, all = false;
       if (q.correctIdx.length) { letters = q.correctIdx.map((ix) => qc[i][ix]); all = q.correctIdx.length > 1; }
       else if (q.key) { letters = q.key; all = q.keyAll; }
       if (letters) {
         const bad = letters.filter((x) => !x || !qc[i].includes(x));
-        if (bad.length) out.warnings.push(`Q${i + 1}: the file's answer ${letters.map((x) => x || "?").join(", ")} isn't among this question's bubbles (${qc[i].join("")}). Check the question format.`);
+        if (bad.length) out.warnings.push(`Q${qnum(t, i)}: the file's answer ${letters.map((x) => x || "?").join(", ")} isn't among this question's bubbles (${qc[i].join("")}). Check the question format.`);
         const k = St.makeKey(letters.filter((x) => x && qc[i].includes(x)).join(""), all);
         if (k) {
           out.keyFromTex[i] = k;
@@ -641,7 +657,7 @@
     const rl = MGLatex.relabel(reordered, v);
     const vk = St.versionKey(t, v);
     const orderTxt = sectionRanges(t).filter((r) => r.n).map((r) => perm.slice(r.start, r.end + 1).map((m) => m + 1).join(" ")).join(" | ");
-    const keyTxt = vk.map((k, i) => `${i + 1}:${St.keyInfo(k).all ? "[" + St.keyInfo(k).letters + "]" : St.keyInfo(k).letters.length > 1 ? "(" + St.keyInfo(k).letters + ")" : k || "?"}`).join(" ");
+    const keyTxt = vk.map((k, i) => `${qnum(t, i)}:${St.keyInfo(k).all ? "[" + St.keyInfo(k).letters + "]" : St.keyInfo(k).letters.length > 1 ? "(" + St.keyInfo(k).letters + ")" : k || "?"}`).join(" ");
     const head = `% Version ${v}, made by MultiGrader from ${tex.name} on ${new Date().toLocaleDateString()}.\n` +
       `% Question order (Version A numbers): ${orderTxt}\n` +
       `% Version ${v} answer key: ${keyTxt}\n`;
@@ -692,13 +708,13 @@
     return [...new Set(out)].sort((a, b) => a - b);
   }
 
-  function groupRanges(p) {
+  function groupRanges(p, t) {
     const out = [];
     p.questions.forEach((q, i) => {
       if (i === 0 || q.block !== p.questions[i - 1].block) out.push([i + 1, i + 1]);
       else out[out.length - 1][1] = i + 1;
     });
-    return out.map(([a, b]) => (a === b ? `Q${a}` : `Q${a}–${b}`));
+    return out.map(([a, b]) => (a === b ? `Q${qnum(t, a - 1)}` : `Q${qnum(t, a - 1)}–${qnum(t, b - 1)}`));
   }
 
   /* --- Upload: the test as a Word or LaTeX file --- */
@@ -710,7 +726,8 @@
     const p = tex.full;
     if (p.error) return [];
     const cls = MGLatex.classify(tex.text, p);
-    return p.questions.map((q, i) => ({ ...q, num: i + 1, mc: cls[i].mc, kind: cls[i].kind, letters: cls[i].letters, exact: cls[i].exact, custom: cls[i].custom, points: cls[i].points, badDirective: cls[i].badDirective }));
+    const first = MGLatex.firstNumber(tex.text, p);
+    return p.questions.map((q, i) => ({ ...q, num: first + i, mc: cls[i].mc, kind: cls[i].kind, letters: cls[i].letters, exact: cls[i].exact, custom: cls[i].custom, points: cls[i].points, badDirective: cls[i].badDirective }));
   }
   // The answer-sheet questions chosen (file numbers), as questions with groups.
   function srcParse(tex) {
@@ -800,6 +817,9 @@
     const tex = ui(t).tex;
     const secs = detectFormat(tex);
     t.sections = secs.map((x) => ({ id: St.uid(), count: x.count, type: x.type, custom: x.custom, points: x.points != null ? x.points : 1, key: [] }));
+    // The answer sheet starts at the first chosen question's number (e.g. 19).
+    const first = tex.sel && tex.sel.length ? Math.min(...tex.sel) : 1;
+    t.startNum = first >= 1 && first <= 999 ? first : 1;
     delete t.versionOrders; delete t.versionLocks; delete t.fixedQuestions; delete t.texBlocks;
     if (ui(t).undo) delete ui(t).undo;
     const chk = texCheck(t);
@@ -904,10 +924,10 @@
           else body += `<div class="notice small">Found in the file: <strong>${esc(fmtText(det))}</strong>. The question format below is different.
               <button class="btn small primary" id="use-detected">Use the format from the file</button></div>`;
         }
-        if (chk.ok && sel.some((n, i) => n !== i + 1)) {
+        if (chk.ok && sel.some((n, i) => n !== qnum(t, i))) {
           // Runs where answer-sheet and file numbers go up together.
           const runs = [];
-          sel.forEach((n, i) => { const r = runs[runs.length - 1]; if (r && n === r.f2 + 1) { r.f2 = n; r.q2 = i + 1; } else runs.push({ f1: n, f2: n, q1: i + 1, q2: i + 1 }); });
+          sel.forEach((n, i) => { const r = runs[runs.length - 1]; if (r && n === r.f2 + 1) { r.f2 = n; r.q2 = qnum(t, i); } else runs.push({ f1: n, f2: n, q1: qnum(t, i), q2: qnum(t, i) }); });
           const rng = (a, b) => (a === b ? `${a}` : `${a}–${b}`);
           body += `<p class="muted small">Numbering on the answer sheet: ${runs.map((r) => `Q${rng(r.q1, r.q2)} = file ${rng(r.f1, r.f2)}`).join(", ")}.</p>`;
         }
@@ -916,15 +936,15 @@
         else if (!asFound) body += `<p class="good-txt small">found all ${p.questions.length} questions for the answer sheet ✓</p>`;
       }
       const pins = picPinned(t);
-      if (chk.ok && pins.length && L.versionLabels(t).length > 1) body += `<p class="muted small">Q${pins.join(", Q")} ${pins.length > 1 ? "are pictures with their numbers" : "is a picture with its number"} inside, so ${pins.length > 1 ? "they stay" : "it stays"} in place when shuffling.</p>`;
+      if (chk.ok && pins.length && L.versionLabels(t).length > 1) body += `<p class="muted small">Q${pins.map((x) => qnum(t, x - 1)).join(", Q")} ${pins.length > 1 ? "are pictures with their numbers" : "is a picture with its number"} inside, so ${pins.length > 1 ? "they stay" : "it stays"} in place when shuffling.</p>`;
       if (chk.ok && L.versionLabels(t).length > 1) {
         const nb = new Set(p.questions.map((q) => q.block)).size;
-        if (nb > 1) body += `<p class="muted small">Your file has ${nb} groups of questions separated by headings or instructions (${groupRanges(p).join(", ")}). Shuffle keeps each question inside its group.</p>`;
+        if (nb > 1) body += `<p class="muted small">Your file has ${nb} groups of questions separated by headings or instructions (${groupRanges(p, t).join(", ")}). Shuffle keeps each question inside its group.</p>`;
       }
       if (chk.ok && chk.warnings.length) body += `<div class="notice small">${chk.warnings.slice(0, 4).map(esc).join("<br>")}${chk.warnings.length > 4 ? `<br>…and ${chk.warnings.length - 4} more` : ""}</div>`;
       if (tex.kind === "pdf" && L.versionLabels(t).length > 1 && items.length) body += `<p class="muted small">A PDF can't be rearranged, so MultiGrader can't make reordered copies of it. Upload the Word or LaTeX file to get one for each version.</p>`;
       if (p.questions.length) {
-        body += `<details class="help"><summary>Answer-sheet questions found in the file (${p.questions.length})</summary><ol class="tex-list">${p.questions.map((q, i) => `<li>${i && q.block !== p.questions[i - 1].block ? `<span class="tex-break"></span>` : ""}${q.num !== i + 1 ? `<span class="muted">(file ${q.num})</span> ` : ""}${esc(q.preview || "(empty)")}${q.key || q.correctIdx.length ? ` <span class="muted">· answer ${esc(q.key ? q.key.join(q.keyAll ? "+" : "") : q.correctIdx.map((x) => "ABCDEF"[x]).join("+"))}</span>` : ""}${q.kind ? ` <span class="muted">· ${esc(typeName(q.kind))}</span>` : q.choices ? ` <span class="muted">· ${q.choices} choices</span>` : ""}</li>`).join("")}</ol></details>`;
+        body += `<details class="help"><summary>Answer-sheet questions found in the file (${p.questions.length})</summary><ol class="tex-list">${p.questions.map((q, i) => `<li>${i && q.block !== p.questions[i - 1].block ? `<span class="tex-break"></span>` : ""}${q.num !== qnum(t, i) ? `<span class="muted">(file ${q.num})</span> ` : ""}${esc(q.preview || "(empty)")}${q.key || q.correctIdx.length ? ` <span class="muted">· answer ${esc(q.key ? q.key.join(q.keyAll ? "+" : "") : q.correctIdx.map((x) => "ABCDEF"[x]).join("+"))}</span>` : ""}${q.kind ? ` <span class="muted">· ${esc(typeName(q.kind))}</span>` : q.choices ? ` <span class="muted">· ${q.choices} choices</span>` : ""}</li>`).join("")}</ol></details>`;
       }
     }
     el.innerHTML = `
@@ -1044,7 +1064,7 @@
       ${ui(t).tex && ui(t).tex.kind !== "pdf" ? "" : `<p class="muted small">To get a reordered copy of your test file for each version, upload the Word or LaTeX file above.</p>`}
       <div class="form-row tex-fixed">
         <label class="grow">(Optional) Keep these questions in the same position when shuffling
-          <input id="tex-fixed" value="${esc((t.fixedQuestions || []).join(" "))}" placeholder="e.g. 12 13 14" inputmode="numeric" /></label>
+          <input id="tex-fixed" value="${esc((t.fixedQuestions || []).map((x) => qnum(t, x - 1)).join(" "))}" placeholder="e.g. 12 13 14" inputmode="numeric" /></label>
       </div>
       ${labels.slice(1).map((v) => {
         const vLocked = verLocked(t, v);
@@ -1065,8 +1085,8 @@
             if (!r.n) return "";
             const o = St.sectionOrder(t, v, s);
             return `<div class="ver-sec" data-si="${si}">
-              <span class="ver-range">${v} ${r.start + 1}${r.n > 1 ? "–" + (r.end + 1) : ""}</span>
-              <input class="ver-order" value="${o.map((x) => x + r.start + 1).join(" ")}" spellcheck="false" autocomplete="off" inputmode="numeric" ${vLocked ? 'readonly title="Unlock this version to change its order"' : ""} />
+              <span class="ver-range">${v} ${qspan(t, r)}</span>
+              <input class="ver-order" value="${o.map((x) => qnum(t, x + r.start)).join(" ")}" spellcheck="false" autocomplete="off" inputmode="numeric" ${vLocked ? 'readonly title="Unlock this version to change its order"' : ""} />
               <span class="ver-msg small"></span></div>`;
           }).join("")}
           <div class="ver-key small"><span class="muted">Version ${v} key:</span> <span class="vk-list">${versionKeyText(t, v)}</span></div>
@@ -1076,7 +1096,8 @@
     const fx = $("#tex-fixed");
     if (fx) fx.oninput = () => {
       const n = L.questionChoices(t).length;
-      t.fixedQuestions = [...new Set((fx.value.match(/\d+/g) || []).map(Number).filter((x) => x >= 1 && x <= n))];
+      const off = L.firstNumber(t) - 1; // typed as printed; stored from 1
+      t.fixedQuestions = [...new Set((fx.value.match(/\d+/g) || []).map((x) => Number(x) - off).filter((x) => x >= 1 && x <= n))];
       saveSoon(t);
     };
     const vc = $("#v-count");
@@ -1093,7 +1114,8 @@
         if (verLocked(t, v)) return;
         inp.onfocus = () => rememberOrder(t, v);
         inp.oninput = () => {
-          const nums = (inp.value.match(/\d+/g) || []).map(Number);
+          const off = L.firstNumber(t) - 1; // typed as printed; worked with from 1
+          const nums = (inp.value.match(/\d+/g) || []).map((x) => Number(x) - off);
           const want = Array.from({ length: r.n }, (_, i) => r.start + 1 + i);
           const missing = want.filter((x) => !nums.includes(x));
           const dup = [...new Set(nums.filter((x, i) => nums.indexOf(x) !== i))];
@@ -1103,16 +1125,17 @@
             const blocks = texBlocks(t);
             const crossing = blocks ? nums.filter((x, k) => blocks[x - 1] !== blocks[r.start + k]) : [];
             msg.innerHTML = crossing.length
-              ? `<span class="warn-txt">✓ saved, but Q${crossing.join(", Q")} would move across a heading in your file</span>`
+              ? `<span class="warn-txt">✓ saved, but Q${crossing.map((x) => x + off).join(", Q")} would move across a heading in your file</span>`
               : `<span class="good-txt">✓</span>`;
             inp.classList.remove("invalid");
             $(".vk-list", blk).innerHTML = versionKeyText(t, v);
             saveSoon(t);
           } else {
             const parts = [];
-            if (bad.length) parts.push(`not in this section: ${bad.join(", ")}`);
-            if (dup.length) parts.push(`repeated: ${dup.join(", ")}`);
-            if (missing.length) parts.push(`missing: ${missing.slice(0, 8).join(", ")}${missing.length > 8 ? "…" : ""}`);
+            const shown = (x) => x + off;
+            if (bad.length) parts.push(`not in this section: ${bad.map(shown).join(", ")}`);
+            if (dup.length) parts.push(`repeated: ${dup.map(shown).join(", ")}`);
+            if (missing.length) parts.push(`missing: ${missing.slice(0, 8).map(shown).join(", ")}${missing.length > 8 ? "…" : ""}`);
             msg.innerHTML = `<span class="bad-txt">${esc(parts.join("; "))}</span>`;
             inp.classList.add("invalid");
           }
@@ -1447,7 +1470,7 @@
             if (hide) {
               const bar = (i, c, n, isKey) => `<span class="resp ${isKey ? "key" : ""}"><b>${esc(c)}</b> ${n}<i style="width:${(100 * n) / graded.length}%"></i></span>`;
               const other = (i, c, label, n) => `<span class="resp other">${label} ${n}</span>`;
-              return items.map(({ i, ch, ki, counts, blank, multi, p }) => `<tr class="${fk[i] && p < 50 ? "hard" : ""}"><td>${i + 1}</td><td>${esc(St.keyText(fk[i]) || "—")}${ki.all ? ` <span class="pill">all</span>` : ""}</td><td class="num">${pct(p)}</td>
+              return items.map(({ i, ch, ki, counts, blank, multi, p }) => `<tr class="${fk[i] && p < 50 ? "hard" : ""}"><td>${qnum(t, i)}</td><td>${esc(St.keyText(fk[i]) || "—")}${ki.all ? ` <span class="pill">all</span>` : ""}</td><td class="num">${pct(p)}</td>
                 <td class="resp-cell">${ch.map((c) => bar(i, c, counts[c] || 0, ki.letters.includes(c))).join("")}${blank ? other(i, "blank", "blank", blank) : ""}${multi ? other(i, "multiple", "multiple", multi) : ""}</td></tr>`).join("");
             }
             const bar = (i, c, n, isKey) => `<button type="button" class="resp ${isKey ? "key" : ""} ${isOpen(i, c) ? "open" : ""}" data-iq="${i}" data-ic="${esc(c)}" title="${n} chose ${esc(c)}: click to see who"><b>${esc(c)}</b> ${n}<i style="width:${(100 * n) / graded.length}%"></i></button>`;
@@ -1459,11 +1482,11 @@
                 .sort((a, b) => a.sort.localeCompare(b.sort));
               const what = c === "blank" ? "left it blank" : c === "multiple" ? "bubbled more than one answer" : ki.all ? `bubbled ${esc(c)}` : `answered ${esc(c)}`;
               return `<tr class="who-row"><td colspan="4"><div class="who">
-                <strong>Q${i + 1}: ${list.length} ${what}</strong>
+                <strong>Q${qnum(t, i)}: ${list.length} ${what}</strong>
                 ${list.length ? `<div class="who-names">${list.map(({ r, name }) => `<button type="button" class="who-name" data-review="${r.scan.id}" title="Open ${esc(name)}'s sheet">${esc(name)}${(ki.all || c === "multiple") && r.g.items[i].resp.length > 1 ? ` <span class="muted">(${esc(r.g.items[i].resp.split("").join(", "))})</span>` : ""}${hasV ? ` <span class="muted">· ${r.g.version}</span>` : ""}</button>`).join("")}</div>` : ""}
               </div></td></tr>`;
             };
-            return items.map(({ i, ch, ki, counts, blank, multi, p }) => `<tr class="${fk[i] && p < 50 ? "hard" : ""}"><td>${i + 1}</td><td>${esc(St.keyText(fk[i]) || "—")}${ki.all ? ` <span class="pill">all</span>` : ""}</td><td class="num">${pct(p)}</td>
+            return items.map(({ i, ch, ki, counts, blank, multi, p }) => `<tr class="${fk[i] && p < 50 ? "hard" : ""}"><td>${qnum(t, i)}</td><td>${esc(St.keyText(fk[i]) || "—")}${ki.all ? ` <span class="pill">all</span>` : ""}</td><td class="num">${pct(p)}</td>
               <td class="resp-cell">${ch.map((c) => bar(i, c, counts[c] || 0, ki.letters.includes(c))).join("")}${blank ? other(i, "blank", "blank", blank) : ""}${multi ? other(i, "multiple", "multiple", multi) : ""}</td></tr>
               ${open && open.q === i ? who(i, open.c, ki) : ""}`).join("");
           })()}</tbody>
@@ -1549,7 +1572,7 @@
     $("#r-csv").onclick = () => {
       const quick = (k) => { const { letters, all } = St.keyInfo(k); return letters.length > 1 ? (all ? `[${letters}]` : `(${letters})`) : letters; };
       const hasForm = graded.some((r) => r.student && r.student.form);
-      const head = ["Last", "First", ...(hasForm ? ["Form"] : []), "Class", ...(hasV ? ["Version"] : []), "Score", "Possible", "Percent", ...qc.map((_, i) => "Q" + (i + 1))];
+      const head = ["Last", "First", ...(hasForm ? ["Form"] : []), "Class", ...(hasV ? ["Version"] : []), "Score", "Possible", "Percent", ...qc.map((_, i) => "Q" + qnum(t, i))];
       const lines = [head];
       for (const r of graded) {
         lines.push([r.student ? r.student.last : "", r.student ? r.student.first : `Blank sheet #${r.scan.sheetCode}`, ...(hasForm ? [(r.student && r.student.form) || ""] : []), r.cls ? r.cls.name : "",
@@ -1650,10 +1673,10 @@
                 const flag = St.shownFlag(scan, g, i);
                 const edited = ov[i] != null;
                 return `<div class="ov-row ${flag ? "flag" : ""}" data-i="${i}">
-                  <span class="qn">${i + 1}</span>
+                  <span class="qn">${qnum(t, i)}</span>
                   <span class="ov-btns"><button class="ob ${!it.resp ? "on" : ""}" data-c="" title="blank">–</button>${q.bubbles.map((b) => `<button class="ob ${it.resp && it.resp.includes(b.label) ? "on" : ""} ${ki.letters.includes(b.label) ? "is-key" : ""}" data-c="${esc(b.label)}">${esc(b.label)}</button>`).join("")}</span>
                   <span class="ov-mark">${it.correct === true ? "✓" : it.correct === false ? "✗" : ""}</span>
-                  ${hasV && g.version !== "A" ? `<span class="muted small">= A${it.q + 1}</span>` : ""}
+                  ${hasV && g.version !== "A" ? `<span class="muted small">= A${qnum(t, it.q)}</span>` : ""}
                   ${ki.letters.length > 1 ? `<span class="muted small">key ${esc(St.keyText(it.key))}${ki.all ? " (all)" : ""}</span>` : ""}
                   <span class="ov-note small">${edited ? `edited (read “${esc(scan.responses[i] || "blank")}”) <a href="#" data-undo="${i}">undo</a>`
                     : flag ? `${esc(FLAG_TEXT[flag] || flag)} <button class="btn tiny" data-ok="${i}" title="The scanner read this correctly">✓ Looks right</button>`
@@ -2314,7 +2337,7 @@
       const labels = L.versionLabels(t);
       const v = labels.length > 1 && labels.includes(res.version) ? res.version : "A";
       const vk = St.versionKey(t, v);
-      const diffs = vk.map((k, i) => (St.keyInfo(k).letters !== res.responses[i].split("").sort().join("") ? i + 1 : null)).filter(Boolean);
+      const diffs = vk.map((k, i) => (St.keyInfo(k).letters !== res.responses[i].split("").sort().join("") ? qnum(t, i) : null)).filter(Boolean);
       const name = labels.length > 1 ? `Version ${v} answer key sheet` : "Answer key sheet";
       const msg = diffs.length ? `${name}: differs from the saved key on Q${diffs.join(", Q")}` : `${name} matches your saved key ✓`;
       if (source === "camera" || source === "phone") { setStatus(msg, diffs.length ? "warn" : "good"); flash(!diffs.length); if (source === "camera") beep(!diffs.length); }
