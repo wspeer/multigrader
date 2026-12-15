@@ -83,6 +83,33 @@ const firstWords = (src, parsed) => parsed.questions.map((q) => src.slice(q.star
   check(out.length === src.length && X.reorder(src, p, qs.map((_, i) => i)) === src, "macros: nothing lost; identity reproduces the file");
 }
 
+// ---- \correctchoice (lowercase) and page breaks between questions ----
+{
+  const src = String.raw`\documentclass{exam}
+\begin{document}
+\begin{questions}
+% multigrader: A-E
+\question One?
+\begin{oneparchoices} \choice a \choice b \correctchoice c \choice d \choice e \end{oneparchoices}
+\vfill
+\question Two?
+\begin{choices} \correctchoice a \choice b \choice c \choice d \end{choices}
+\vfill
+\newpage
+\question Three?
+\begin{choices} \choice a \choice b \choice c \choice d \CorrectChoice e \end{choices}
+\vspace{1in}
+\uplevel{Part II}
+\question Four?
+\begin{choices} \choice a \CorrectChoice b \end{choices}
+\end{questions}
+\end{document}`;
+  const p = X.parse(src);
+  check(p.questions.map((q) => q.choices).join() === "5,4,5,2", "\\correctchoice counts as a choice: 5, 4, 5, 2 choices");
+  check(p.questions.map((q) => q.correctIdx.map((i) => "ABCDE"[i]).join("")).join() === "C,A,E,B", "answers from \\correctchoice and \\CorrectChoice: C, A, E, B");
+  check(p.questions.map((q) => q.block).join("") === "0001", "page breaks and spacing don't separate parts; a heading does");
+}
+
 // ---- nothing found ----
 {
   const p = X.parse("\\documentclass{article}\\begin{document}Hello\\end{document}");

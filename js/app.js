@@ -616,7 +616,8 @@
     else if (p.questions.length !== qc.length) out.error = `You've chosen ${p.questions.length} question${p.questions.length === 1 ? "" : "s"} from the file for the answer sheet, but this test's format has ${qc.length}. Change the list of questions above, or use the format found in the file.`;
     if (!out.ok) return out;
     p.questions.forEach((q, i) => {
-      if (q.choices && q.choices !== qc[i].length) out.warnings.push(`Q${i + 1} has ${q.choices} answer choices in the file, but the test format gives it ${qc[i].length} (${qc[i].join("")}).`);
+      // Only a problem when students couldn't bubble a choice (a spare bubble does no harm).
+      if (q.choices && q.choices > qc[i].length) out.warnings.push(`Q${i + 1} has ${q.choices} answer choices in the file, but the test format gives it only ${qc[i].length} bubbles (${qc[i].join("")}).`);
       let letters = null, all = false;
       if (q.correctIdx.length) { letters = q.correctIdx.map((ix) => qc[i][ix]); all = q.correctIdx.length > 1; }
       else if (q.key) { letters = q.key; all = q.keyAll; }

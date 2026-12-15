@@ -20,7 +20,7 @@
  * like "problems \ref{first} through \ref{last}" stay correct).
  *
  * Answers are read from the file when it marks them:
- *   • \CorrectChoice (exam class), or
+ *   • \CorrectChoice or \correctchoice (exam class), or
  *   • a question macro whose first argument is the answer, e.g.
  *     \TFQuestion{F}{…}, \MCQuestion{B}{…}, \CAQuestion{A, C}{…}
  *     (several letters = all required).
@@ -106,6 +106,11 @@
   }
 
   const blankish = (s) => s.replace(/(^|[^\\])%.*$/gm, "$1").trim() === "";
+  // Only page breaks and spacing between two questions: they stay in place,
+  // but don't separate parts (questions may still move across them).
+  const layoutOnly = (s) => blankish(s.replace(/(^|[^\\])%.*$/gm, "$1")
+    .replace(/\\(?:newpage|clearpage|cleardoublepage|pagebreak(?:\[\d\])?|vfill|medskip|bigskip|smallskip|noindent|par|hfill)\b/g, "")
+    .replace(/\\vspace\*?\s*\{[^{}]*\}/g, "").replace(/\\\\(?:\[[^\]]*\])?/g, ""));
 
   /**
    * Parse a LaTeX test. Returns { mode, questions, error }. Each question has
@@ -205,7 +210,8 @@
       // Answers marked in the file.
       const choices = [];
       walk(body, 0, body.length, (kind, info) => {
-        if (kind === "cmd" && (info.name === "choice" || info.name === "CorrectChoice")) choices.push(info.name === "CorrectChoice");
+        // \CorrectChoice and \correctchoice (the exam class accepts both)
+        if (kind === "cmd" && /^(?:choice|CorrectChoice|correctchoice)$/.test(info.name)) choices.push(info.name !== "choice");
       });
       q.key = null;
       q.keyAll = false;
@@ -233,10 +239,11 @@
       q.preview = text.length > 90 ? text.slice(0, 88) + "…" : text;
     }
 
-    // Blocks: consecutive questions with only blank lines / comments between them.
+    // Blocks: consecutive questions with only blank lines, comments, page
+    // breaks or spacing between them (a heading or instructions start a new one).
     let block = 0;
     questions.forEach((q, k) => {
-      if (k > 0 && !blankish(src.slice(questions[k - 1].bodyEnd, q.start))) block++;
+      if (k > 0 && !layoutOnly(src.slice(questions[k - 1].bodyEnd, q.start))) block++;
       q.block = block;
     });
     return { mode, questions, error: null };

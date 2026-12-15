@@ -174,7 +174,9 @@ already set, and it's written as a comment at the top of the file.
 - **Groups:** questions separated by a heading or instructions in the file form
   a group. Shuffle never moves a question out of its group, even when two parts
   share one MultiGrader section. For example, two A–C parts can be one section
-  without being mixed.
+  without being mixed. Page breaks and spacing (`\newpage`, `\vfill`,
+  `\vspace`…) stay in place but don't make groups, so questions can move
+  across pages.
 - **Labels:** a `\label{…}` right after `\question` stays with the position, so
   "problems `\ref{first}` through `\ref{last}`" stays correct.
 - **Answers in the file** (`\CorrectChoice`, or a question macro whose first
