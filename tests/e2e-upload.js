@@ -172,6 +172,21 @@ async function makeTestPdf(scan, keyed) {
   assert(!(await page.$("#copy-fmt")) && !/Copy the format of another test/.test(await page.textContent("main")), "after an upload: Copy the format line is gone");
   assert((await secs()) === "10AE" && (await keyCount()) === 10, "existing format and key untouched by an upload");
 
+  // ---- a test whose sheets were already printed: the file's format can still be used ----
+  await newTest();
+  await page.evaluate(() => { const t = MGStore.db.tests[0]; t.sections = [{ id: MGStore.uid(), count: 12, type: "AE", points: 1, key: [] }]; t.sheets = [{ code: 1, studentId: null, classId: null, printedAt: "x" }]; t.nextSheet = 2; MGStore.save(); });
+  await page.reload();
+  await page.waitForSelector("#tex-in", { state: "attached" });
+  const oldCode = await page.evaluate(() => MGStore.db.tests[0].code);
+  await page.setInputFiles("#tex-in", path.join(FIX, "word-typed-sample.docx"));
+  await page.waitForSelector("#use-detected-unlock");
+  assert((await secs()) === "12AE" && /already printed for this test, so its question format is locked/.test(await card()), "printed test: format kept, and the card says why");
+  page.once("dialog", (d) => d.accept());
+  await page.click("#use-detected-unlock");
+  await page.waitForFunction(() => /as found in the file/.test(document.querySelector("#upload-card").textContent));
+  assert((await secs()) === "9AD" && (await page.evaluate(() => MGStore.db.tests[0].sheets.length)) === 0 && (await page.evaluate(() => MGStore.db.tests[0].code)) !== oldCode, "'Use the file's format anyway': format from the file, sheets to be printed again (new test code)");
+  assert(!(await page.$("#format .notice")) && (await page.$$eval(".sec-row input:disabled, .sec-row select:disabled", (x) => x.length)) === 0, "and the question format can be edited again");
+
   // ---- LaTeX: question macros; the file's answers fill the key ----
   await newTest();
   await page.setInputFiles("#tex-in", path.join(FIX, "exam-macros-sample.tex"));

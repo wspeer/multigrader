@@ -735,7 +735,9 @@
     const pool = mc.length ? mc : items;
     if (n == null || pool.length === n) return pool.map((it) => it.num);
     if (pool.length > n) return pool.slice(0, n).map((it) => it.num);
-    return items.slice(0, n).map((it) => it.num);
+    // Fewer multiple-choice questions than the format has: take them all (the
+    // card then says the counts differ) rather than add written ones.
+    return mc.length ? pool.map((it) => it.num) : items.slice(0, n).map((it) => it.num);
   }
 
   /* The question format the file suggests: one bubble type per question,
@@ -894,7 +896,8 @@
           const det = detectFormat(tex);
           const same = formatSig(det) === formatSig(t.sections.map((x) => ({ count: x.count, type: x.type, custom: x.custom })));
           if (same) body += `<p class="good-txt small">Question format: ${esc(fmtText(det))}, as found in the file (found all ${sel.length} questions for the answer sheet) ✓</p>`;
-          else if (formatLocked(t)) body += `<p class="muted small">Found in the file: ${esc(fmtText(det))}. Answer sheets are already printed, so the question format below stays as it is.</p>`;
+          else if (formatLocked(t)) body += `<div class="notice small">Found in the file: <strong>${esc(fmtText(det))}</strong>. Answer sheets were already printed for this test, so its question format is locked.
+              <button class="btn small primary" id="use-detected-unlock">Use the file's format anyway</button></div>`;
           else body += `<div class="notice small">Found in the file: <strong>${esc(fmtText(det))}</strong>. The question format below is different.
               <button class="btn small primary" id="use-detected">Use the format from the file</button></div>`;
         }
@@ -1001,6 +1004,16 @@
         if (chk2 && chk2.ok) { t.texBlocks = tex.parsed.questions.map((q) => q.block); fillKeyBlanks(t, chk2); saveSoon(t); }
       }
       refreshAll(t);
+    };
+    const udu = $("#use-detected-unlock");
+    if (udu) udu.onclick = () => {
+      const n = St.scansFor(t).length;
+      const hasKey = St.flatKey(t).some(Boolean) && !stillFromFile(t, ui(t).tex);
+      if (!confirm(`Use the question format found in the file?\n\nSheets you've already printed for this test will no longer scan, so you'll need to print them again.${n ? `\n\nThe ${n} sheet(s) already scanned are kept, but their answers may no longer line up with the new questions.` : ""}${hasKey ? "\n\nThe current answer key will be replaced." : ""}`)) return;
+      St.resetFormat(t);
+      const r = applyDetected(t);
+      refreshAll(t);
+      toast(`Question format set from the file: ${fmtText(r.secs)}. Print the answer sheets again.`);
     };
     const ud = $("#use-detected");
     if (ud) ud.onclick = () => {
