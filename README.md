@@ -337,6 +337,7 @@ node tests/roster-test.js         # roster text formats (CSV/spreadsheet/OCR lin
 node tests/e2e-roster.js          # roster import: text, duplicates, screenshot via file and paste
 node tests/camera-test.js         # live camera scanning with a fake webcam (needs ffmpeg)
 node tests/phone-test.js          # phone as camera: pair two browsers, scan on one, graded on the other
+node tests/midterm-sim.js         # dress rehearsal: 50 students, 50 questions, 4 versions, print → scan → results → backup
 ```
 
 ## Deploying

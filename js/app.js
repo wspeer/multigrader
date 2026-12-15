@@ -2287,6 +2287,7 @@
   }
 
   /* Full-quality read of an accepted frame or photo, then save it. */
+  let persistAsked = false;
   async function commitScan(data, source, fileName) {
     const res = S.scan(data, { getTest: St.testByCode, rectifyWidth: 850 });
     if (res.status !== "ok") {
@@ -2305,6 +2306,9 @@
     }
     const { scan, replaced } = St.saveScan(t, res);
     track("sheet-scanned");
+    // Once there are results to lose, ask the browser to keep this site's
+    // storage (it may otherwise clear it after weeks without a visit).
+    if (!persistAsked && navigator.storage && navigator.storage.persist) { persistAsked = true; navigator.storage.persist().catch(() => {}); }
     if (res.rectified) grayToBlob(res.rectified).then((b) => b && St.putImage(scan.id, b));
     const g = St.grade(t, scan);
     const f = scan.studentId ? St.findStudent(scan.studentId) : null;
