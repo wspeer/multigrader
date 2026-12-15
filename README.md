@@ -115,7 +115,7 @@ takes your test (Version A) as `.docx`, `.tex` or `.pdf`:
   | `% multigrader: T/F` | True / False |
   | `% multigrader: ASN` | Always / Sometimes / Never |
   | `% multigrader: Y/N` | Yes / No |
-  | `% multigrader: custom PQR` | other single-character choices |
+  | `% multigrader: custom ABCDEFZ` | other single-character choices (up to 8) |
   | `% multigrader: A-E, 2 points` | with points per question (any of the above) |
   | `% multigrader: free response` | not on the answer sheet (stays in place) |
 - Where a file doesn't write out each question's choices (a LaTeX macro with
@@ -239,7 +239,7 @@ MultiGrader.
 ### Question types
 
 True/False, Always/Sometimes/Never, Yes/No, A–B through A–F, or any custom set of
-up to 6 single-character choices. One sheet holds up to 108 questions (fewer when
+up to 8 single-character choices. One sheet holds up to 108 questions (fewer when
 questions have six choices).
 
 ### Things to know

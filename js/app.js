@@ -332,7 +332,7 @@
             <span class="sec-range">${ranges[i].n ? `Q${ranges[i].start + 1}${ranges[i].n > 1 ? "–" + (ranges[i].end + 1) : ""}` : "—"}</span>
             <label>Questions <input class="sec-count" type="number" min="1" max="${L.MAX_ROWS * 4}" value="${esc(s.count)}" ${locked ? "disabled" : ""}/></label>
             <label>Type <select class="sec-type" ${locked ? "disabled" : ""}>${opts(s)}</select></label>
-            <label class="sec-custom-wrap ${s.type === "custom" ? "" : "hidden"}">Letters <input class="sec-custom" maxlength="6" placeholder="e.g. ABCD" value="${esc(s.custom || "")}" ${locked ? "disabled" : ""}/></label>
+            <label class="sec-custom-wrap ${s.type === "custom" ? "" : "hidden"}">Letters <input class="sec-custom" maxlength="8" placeholder="e.g. ABCD" value="${esc(s.custom || "")}" ${locked ? "disabled" : ""}/></label>
             <label>Points each <input class="sec-points" type="number" min="0" step="0.5" value="${esc(s.points == null ? 1 : s.points)}"/></label>
             ${locked ? "" : `<span class="sec-btns">
               <button class="icon-btn" data-up title="Move up" ${i === 0 ? "disabled" : ""}>↑</button>
@@ -710,7 +710,7 @@
     const p = tex.full;
     if (p.error) return [];
     const cls = MGLatex.classify(tex.text, p);
-    return p.questions.map((q, i) => ({ ...q, num: i + 1, mc: cls[i].mc, kind: cls[i].kind, letters: cls[i].letters, exact: cls[i].exact, custom: cls[i].custom, points: cls[i].points }));
+    return p.questions.map((q, i) => ({ ...q, num: i + 1, mc: cls[i].mc, kind: cls[i].kind, letters: cls[i].letters, exact: cls[i].exact, custom: cls[i].custom, points: cls[i].points, badDirective: cls[i].badDirective }));
   }
   // The answer-sheet questions chosen (file numbers), as questions with groups.
   function srcParse(tex) {
@@ -890,6 +890,8 @@
       else {
         const sel = p.questions.map((q) => q.num);
         const free = items.length - sel.length;
+        const bad = items.filter((it) => it.badDirective != null);
+        if (bad.length) body += `<div class="notice small">${bad.slice(0, 4).map((it) => `Couldn't read “% multigrader: ${esc(it.badDirective)}” before question ${it.num}, so it was ignored.`).join("<br>")} Use A-B … A-F, T/F, ASN, Y/N, custom followed by up to ${L.MAX_CHOICES} characters, or free response.</div>`;
         body += `<p class="small"><strong>${esc(tex.name)}</strong>: found ${items.length} numbered question${items.length === 1 ? "" : "s"} (${how}).</p>
           <div class="form-row src-sel"><label class="grow">Multiple-choice questions for the answer sheet <span class="muted small">(numbers as in your file${free ? `; the other ${free} ${free === 1 ? "stays" : "stay"} where ${free === 1 ? "it is" : "they are"}` : ""})</span>
             <input id="src-sel" value="${esc(numRanges(sel))}" placeholder="e.g. 1-8, 16-22" spellcheck="false" autocomplete="off" /></label></div>`;

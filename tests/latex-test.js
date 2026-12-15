@@ -110,6 +110,25 @@ const firstWords = (src, parsed) => parsed.questions.map((q) => src.slice(q.star
   check(p.questions.map((q) => q.block).join("") === "0001", "page breaks and spacing don't separate parts; a heading does");
 }
 
+// ---- directives: up to 8 custom choices; an unreadable one is reported ----
+{
+  const src = String.raw`\documentclass{exam}
+\begin{document}
+\begin{questions}
+% multigrader: A-E
+\question\MCQuestion{C}{one}
+% multigrader: custom ABCDEFZ
+\question\MCQuestion{Z}{two}
+% multigrader: banana
+\question\MCQuestion{A}{three}
+\end{questions}
+\end{document}`;
+  const p = X.parse(src);
+  const c = X.classify(src, p);
+  check(c[1].custom === "ABCDEFZ", "custom ABCDEFZ (7 choices) is read");
+  check(c[2].badDirective === "banana" && c[2].custom === "ABCDEFZ", "an unreadable directive is reported, and the one before it still applies");
+}
+
 // ---- nothing found ----
 {
   const p = X.parse("\\documentclass{article}\\begin{document}Hello\\end{document}");

@@ -45,7 +45,7 @@
   const VERSION_CY = 61.5; // version bubble row (only on tests with versions)
   const VERSION_AREA_TOP = 68; // answers start lower to make room for it
   const VERSION_LABEL_W = 19;
-  const MAX_CHOICES = 6;
+  const MAX_CHOICES = 8;
 
   /* Question-type presets. `choices` are single-character bubble labels. */
   const PRESETS = [

@@ -327,11 +327,11 @@
     else if (/^(?:t\s*\/?\s*f|true\s*(?:\/|or|-)\s*false)\b/i.test(t)) d.kind = "TF";
     else if (/^(?:a\s*\/?\s*s\s*\/?\s*n|always\b.*\bnever)\b/i.test(t)) d.kind = "ASN";
     else if (/^(?:y\s*\/?\s*n|yes\s*(?:\/|or|-)\s*no)\b/i.test(t)) d.kind = "YN";
-    else if (/^custom\s+([A-Za-z0-9]{2,6})\b/i.test(t)) d.custom = t.match(/^custom\s+([A-Za-z0-9]{2,6})/i)[1].toUpperCase();
+    else if (/^custom\s+[A-Za-z0-9]{2,8}$/i.test(t)) d.custom = t.match(/^custom\s+([A-Za-z0-9]{2,8})/i)[1].toUpperCase();
     else {
       const r = t.match(/^(?:\(?A\)?\s*(?:-+|–|—|through|to)\s*\(?([B-F])\)?|(\d)\s*choices?)\b/i);
       if (r) d.letters = r[1] ? "ABCDEF".indexOf(r[1].toUpperCase()) + 1 : Math.min(6, Math.max(2, +r[2]));
-      else return null;
+      else return { invalid: m[1].trim() }; // a multigrader line it can't read
     }
     return d;
   }
@@ -340,8 +340,14 @@
     const qs = parsed.questions || [];
     let ctx = null, kind = null, letters = 0, dir = null;
     // The last directive comment between the previous question and this one.
+    let bad = null;
     const readDirective = (text) => {
-      for (const line of text.split("\n")) { const d = directive(line); if (d) dir = d; }
+      bad = null;
+      for (const line of text.split("\n")) {
+        const d = directive(line);
+        if (d && d.invalid != null) bad = d.invalid;
+        else if (d) dir = d;
+      }
     };
     const read = (text) => {
       const t = text.replace(/%.*$/gm, "");
@@ -362,19 +368,19 @@
       read(between);
       readDirective(between);
       // An exact instruction wins over every guess.
-      if (dir) return { exact: true, kind: dir.kind, letters: dir.letters, custom: dir.custom, points: dir.points, mc: !dir.skip, marked: !dir.skip, ctx };
+      if (dir) return { exact: true, kind: dir.kind, letters: dir.letters, custom: dir.custom, points: dir.points, mc: !dir.skip, marked: !dir.skip, ctx, bad };
       const macro = q.keyMacro || "";
       const keys = q.key || [];
       let k = /^(?:TF|TrueFalse)/i.test(macro) ? "TF" : /ASN|AlwaysSometimesNever/i.test(macro) ? "ASN" : /^(?:YN|YesNo)/i.test(macro) ? "YN" : null;
       if (!k && !q.choices && keys.length && keys.every((x) => x === "T" || x === "F")) k = "TF";
       if (!k && !q.choices) k = kind;
       const marked = !!(q.choices || keys.length || q.correctIdx.length || k);
-      return { kind: k, ctx, marked, letters: k ? 0 : letters };
+      return { kind: k, ctx, marked, letters: k ? 0 : letters, bad };
     });
     const any = out.some((x) => x.marked);
-    return out.map((x) => x.exact
+    return out.map((x) => ({ ...(x.exact
       ? { kind: x.kind, letters: x.letters, custom: x.custom, points: x.points, exact: true, mc: x.mc }
-      : { kind: x.kind, letters: x.letters, mc: x.ctx === "essay" ? false : any ? x.marked || x.ctx === "mc" : true });
+      : { kind: x.kind, letters: x.letters, mc: x.ctx === "essay" ? false : any ? x.marked || x.ctx === "mc" : true }), badDirective: x.bad }));
   }
 
   root.MGLatex = { parse, reorder, relabel, classify, directive };
