@@ -924,15 +924,16 @@
     el.innerHTML = `
       <h2>Upload your Word, LaTeX or PDF file here</h2>
       <p class="muted small">Optional. Upload your test (Version A) as a Word (<code>.docx</code>), LaTeX (<code>.tex</code>) or PDF file, and MultiGrader sets up the question format from its multiple-choice questions (leaving out free-response questions). You can still modify the format below. Scroll down past Answer Key to generate new versions with questions in a different order.</p>
-      <div class="btn-row">
+      <div class="drop-zone" id="src-drop">
         <label class="btn" for="tex-in">${tex ? "Upload a different file…" : "Upload your test (.docx, .tex or .pdf)…"}</label>
+        <span class="muted small">or drag and drop the file here</span>
         <input type="file" id="tex-in" accept=".tex,.docx,.pdf,text/x-tex,application/x-tex,text/plain,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document" class="visually-hidden" />
       </div>
       ${body}`;
 
     const texIn = $("#tex-in");
-    texIn.onchange = async () => {
-      const f = texIn.files[0];
+    // A file chosen with the button, or dropped anywhere on this card.
+    const useFile = async (f) => {
       if (!f) return;
       if (/\.doc$/i.test(f.name)) {
         alert("Older Word files (.doc) can't be read. In Word, choose File → Save As → Word Document (.docx), then upload that file. Equations and pictures are kept.");
@@ -944,7 +945,7 @@
         const status = document.createElement("p");
         status.className = "muted small pdf-status";
         status.textContent = "Reading the PDF…";
-        $(".btn-row", el).after(status);
+        $("#src-drop", el).after(status);
         try {
           const o = await MGPdfRead.open(await f.arrayBuffer(), (label, frac) => { status.textContent = `${label}${frac ? ` ${Math.round(frac * 100)}%` : ""}`; });
           tex = { kind: "pdf", name: f.name, doc: o.doc, found: MGDocx.findItems(o.doc), ocr: o.ocr, hasText: o.hasText };
@@ -982,6 +983,10 @@
       }
       refreshAll(t);
     };
+    texIn.onchange = () => { const f = texIn.files[0]; texIn.value = ""; useFile(f); };
+    el.ondragover = (e) => { if ([...(e.dataTransfer.types || [])].includes("Files")) { e.preventDefault(); el.classList.add("drag"); } };
+    el.ondragleave = (e) => { if (!el.contains(e.relatedTarget)) el.classList.remove("drag"); };
+    el.ondrop = (e) => { e.preventDefault(); el.classList.remove("drag"); useFile(e.dataTransfer.files[0]); };
     const ss = $("#src-sel");
     if (ss) ss.onchange = () => {
       const tex = ui(t).tex;

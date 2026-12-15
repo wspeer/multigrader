@@ -159,7 +159,7 @@ you can check it against your printed test.
 
 #### Making the versions from your LaTeX file
 
-Upload Version A under **Upload your Word, LaTeX or PDF file here** (Build tab). MultiGrader finds the
+Upload Version A under **Upload your Word, LaTeX or PDF file here** (Build tab; choose the file or drag it onto the box). MultiGrader finds the
 questions: `\question` (also `\titledquestion` and `\bonusquestion`) inside
 `questions` in the exam class, or `\item` in top-level numbered `enumerate`
 lists, which may be spread over several lists. Click **Shuffle**, then

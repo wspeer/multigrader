@@ -146,6 +146,21 @@ async function makeTestPdf(scan, keyed) {
 
   if (process.argv[2]) await page.screenshot({ path: path.join(process.argv[2], "upload-card.png"), fullPage: true });
 
+  // ---- drag and drop a file onto the upload card ----
+  await newTest();
+  assert(/or drag and drop the file here/.test(await card()), "upload card: drop zone");
+  await page.evaluate((text) => {
+    const dt = new DataTransfer();
+    dt.items.add(new File([text], "dropped.tex", { type: "text/x-tex" }));
+    const el = document.querySelector("#upload-card");
+    el.dispatchEvent(new DragEvent("dragover", { dataTransfer: dt, bubbles: true, cancelable: true }));
+    if (!el.classList.contains("drag")) throw new Error("no highlight while dragging");
+    el.dispatchEvent(new DragEvent("drop", { dataTransfer: dt, bubbles: true, cancelable: true }));
+  }, MIXED_TEX);
+  await page.waitForFunction(() => /dropped\.tex/.test(document.querySelector("#upload-card").textContent) && /as found in the file/.test(document.querySelector("#upload-card").textContent));
+  assert((await secs()) === "2TF,2AC,1AE" && !(await page.$("#upload-card.drag")), "a dropped .tex file sets up the format (highlight shown while dragging, then cleared)");
+  if (process.argv[2]) await page.screenshot({ path: path.join(process.argv[2], "upload-drop.png") });
+
   // ---- a test that already has a key keeps its format ----
   await newTest();
   await page.selectOption(".sec-row[data-i='0'] .sec-type", "AE");
