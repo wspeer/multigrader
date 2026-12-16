@@ -1760,7 +1760,7 @@
       cb.textContent = "copied";
       setTimeout(() => { cb.classList.remove("done"); cb.textContent = "copy"; }, 1500);
       const blanks = people.filter((x) => !x.v).length;
-      toast(`Copied ${people.length - blanks} score${people.length - blanks === 1 ? "" : "s"}${filter ? ` for ${esc(secName(fclasses.find((c) => c.id === filter)) || "this section")}` : ""}, one per line, A–Z by last name${blanks ? ` (${blanks} blank for not scanned)` : ""}. Paste into a spreadsheet column.`);
+      toast(`Copied ${people.length - blanks} score${people.length - blanks === 1 ? "" : "s"}${filter ? ` for ${esc(secName(fclasses.find((c) => c.id === filter)) || "this section")}` : ""}, one per line${blanks ? ` (${blanks} blank for not scanned)` : ""}. Paste into a spreadsheet column.`);
       track("results-copy-scores");
     };
     $("#r-csv").onclick = () => {

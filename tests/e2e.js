@@ -366,7 +366,7 @@ function assert(cond, msg) { if (!cond) { throw new Error("ASSERT: " + msg); } c
   await page.click("#r-copy");
   const copied = await page.evaluate(() => navigator.clipboard.readText());
   assert(copied === wantCol && copied.split("\n").length === 4, "Copy scores: 4 raw scores, one per line, A–Z by last name (a student's latest sheet): " + JSON.stringify(copied));
-  assert(/Copied 4 scores/.test(await page.textContent("#toast")), "and says so");
+  assert(/^Copied 4 scores, one per line\. Paste into a spreadsheet column\.$/.test(await page.textContent("#toast")), "and says so: " + (await page.textContent("#toast")));
   assert(!(await page.$("[data-rcls]")), "one class: no class buttons");
 
   // ---- filter by class: students and item analysis ----
