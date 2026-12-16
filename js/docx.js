@@ -381,6 +381,8 @@
       const body = tn ? text.slice(tn.len).trim() : text;
       it.preview = it.picNum ? "(picture)" : body.length > 90 ? body.slice(0, 88) + "…" : body || "(equation or picture)";
       it.choices = countChoices(doc, K.slice(it.start, be));
+      // Lettered parts to answer ("a) Find…", "b) Write…"), not answer choices.
+      if (it.choices >= 2 && lettersAreParts(doc, K.slice(it.start + 1, be))) { it.parts = it.choices; it.choices = 0; }
       it.between = K.slice(ce, it.end);
     });
     // What the text between questions says about the questions after it:
@@ -388,17 +390,22 @@
     let ctx = null, kind = null;
     const intro = K.slice(0, items.length ? items[0].start : 0);
     let heading = false; // a multiple-choice heading just before this question
-    const readCtx = (ks) => {
+    // A short heading between questions ("Part II: Free Response") makes the
+    // questions after it written answers. A mention in the instructions
+    // before the first question, or in a long sentence ("For the
+    // free-response questions, show all work…"), is weaker: a question with
+    // its own four or more answer choices is still multiple choice.
+    const readCtx = (ks, intro) => {
       heading = false;
       for (const k of ks) {
         if (!k.text.trim()) continue;
-        if (ESSAY_RE.test(k.text)) { ctx = "essay"; kind = null; }
+        if (ESSAY_RE.test(k.text)) { ctx = intro || k.text.trim().length > 60 ? "essay-mention" : "essay"; kind = null; }
         else if (TF_RE.test(k.text)) { ctx = "mc"; kind = "TF"; heading = true; }
         else if (ASN_RE.test(k.text)) { ctx = "mc"; kind = "ASN"; heading = true; }
         else if (MC_RE.test(k.text)) { ctx = "mc"; kind = null; heading = true; }
       }
     };
-    readCtx(intro);
+    readCtx(intro, true);
     items.forEach((it) => {
       it.ctx = ctx;
       it.mcHeading = heading;
@@ -413,9 +420,10 @@
     const near = (i, d) => { for (let j = i + d; j >= 0 && j < items.length; j += d) if (!items[j].picNum) return items[j]; return null; };
     items.forEach((it) => {
       it.mc = it.ctx !== "essay" && !!(it.choices >= 4 || (it.ctx === "mc" && (it.choices >= 2 || it.kind)));
+      if (it.ctx === "essay-mention" && it.choices < 4) it.mc = false;
     });
     items.forEach((it, i) => {
-      if (it.mc || it.ctx === "essay") return;
+      if (it.mc || it.ctx === "essay" || it.ctx === "essay-mention") return;
       const a = near(i, -1), b = near(i, 1);
       if ((it.picNum || it.choices >= 2) && (!a || a.mc) && (!b || b.mc) && (a || b)) it.mc = true;
     });
@@ -441,11 +449,12 @@
       if (hl.length) { it.key = hl.sort(); it.keyAll = hl.length > 1; }
     });
     // Once a question with no answer choices appears (written answer), later
-    // ones count as multiple choice only after a multiple-choice heading.
+    // ones count as multiple choice only after a multiple-choice heading, or
+    // with four or more answer choices of their own.
     let free = false;
     items.forEach((it) => {
       if (it.mcHeading) free = false;
-      if (free) it.mc = false;
+      if (free && it.choices < 4) it.mc = false;
       if (!it.mc && !it.picNum && it.choices < 2 && !it.kind) free = true;
     });
     return { mode, items };
@@ -457,6 +466,13 @@
     const seen = new Set();
     const lists = {};
     for (const k of ks) {
+      // An item of a lettered Word list is the next letter of that list
+      // ("151.800 days   b) 95.994 days" with Word supplying the "a)").
+      if (k.numId && /letter/i.test(doc.fmt(k.numId, k.ilvl) || "")) {
+        const key = k.numId + "/" + k.ilvl;
+        const letter = "abcdef"[lists[key] || 0];
+        if (letter) seen.add(letter);
+      }
       // "a)" and "(a)" may run straight into an equation (no space after, as in
       // some PDFs); "a." needs a space after it.
       for (const m of k.text.matchAll(/(?:^|\s)(?:\(([a-fA-F])\)|([a-fA-F])\)|([a-fA-F])\.(?=\s|$))/g)) seen.add((m[1] || m[2] || m[3]).toLowerCase());
@@ -465,6 +481,23 @@
     let n = 0;
     while (seen.has("abcdef"[n])) n++;
     return Math.max(n, ...Object.values(lists), 0);
+  }
+
+  /* Lettered items that are tasks rather than answer choices: each starts
+   * with an instruction ("Find", "Write", "Express"…) or asks a question,
+   * and reads as a sentence. */
+  const TASK_RE = /^(?:find|express|write|explain|show|determine|sketch|graph|solve|calculate|compute|justify|describe|state|identify|evaluate|simplify|prove|use|give|list|draw|label|estimate|interpret|verify|construct|complete|rewrite|factor|expand|what|how|why|where|when)\b/i;
+  function lettersAreParts(doc, ks) {
+    const items = [];
+    for (const k of ks) {
+      const t = k.text.trim();
+      if (!t) continue;
+      if (k.numId && /letter/i.test(doc.fmt(k.numId, k.ilvl) || "")) { items.push(t); continue; }
+      const m = /^\(?[a-fA-F][).]\s*(.*)$/.exec(t);
+      if (m) items.push(m[1].trim());
+    }
+    if (items.length < 2) return false;
+    return items.every((t) => t.length >= 20 && (TASK_RE.test(t) || /\?\s*$/.test(t)));
   }
 
   /* Pick which numbered questions are on the answer sheet, given how many the

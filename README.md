@@ -260,7 +260,13 @@ MultiGrader.
 - **Which questions are on the answer sheet:** a test often has multiple-choice
   and written parts. MultiGrader guesses the multiple-choice questions from the
   answer choices and from headings such as "Essay section" or "Show all work",
-  and shows them as file numbers (for example `1–8, 16–22`). Change the list if
+  and shows them as file numbers (for example `1–8, 16–22`). A question with
+  four or more lettered answer choices (typed, or from Word's automatic
+  lettering) is multiple choice even if the instructions at the top mention
+  free response; a short heading between questions ("Part III: Free
+  Response") makes the questions after it written ones. Lettered parts that
+  are tasks ("a) Find…", "b) Write…", or ones that ask a question) make a
+  written question, not answer choices. Change the list if
   needed; the count must match the test. The other questions stay where they
   are. If the file's numbers differ from the answer sheet's (file 16 is Q9),
   that's shown too.
@@ -381,6 +387,7 @@ node tests/e2e-docx.js            # upload .docx → answer-sheet questions → 
 node tests/e2e-upload.js          # upload sets up the question format (Word, LaTeX, PDF, scanned PDF)
 node tests/pdf-read-test.js       # 120 random test PDFs (one/two columns, parts, pictures) read back correctly
 node tests/docx-stress-test.js    # 300 random Word tests × structures; shuffled files complete and correct
+node tests/docx-detect-test.js    # which Word questions are multiple choice (instructions, Word lettering, parts)
 node tests/pdf-test.js            # PDF download: page size, text, every page scans (needs poppler-utils)
 node tests/roster-test.js         # roster text formats (CSV/spreadsheet/OCR lines, Form)
 node tests/e2e-roster.js          # roster import: text, duplicates, screenshot via file and paste
