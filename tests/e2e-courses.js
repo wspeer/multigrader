@@ -53,7 +53,8 @@ const OLD = {
   page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()); });
   const dialogs = [];
   page.on("dialog", (d) => { const v = dialogs.length ? dialogs.shift() : undefined; d.accept(typeof v === "string" ? v : undefined); });
-  const navText = () => page.$$eval(".class-list > *", (els) => els.map((e) => (e.classList.contains("course-head") ? "#" : e.classList.contains("section-link") ? "  " : "") + (() => { const x = e.cloneNode(true); x.querySelectorAll(".yr, .muted").forEach((y) => y.remove()); return x.textContent.trim(); })()).join(" / "));
+  const navText = () => page.$$eval(".class-list > .course-head, .class-list > a", (els) => els.map((e) => (e.classList.contains("course-head") ? "#" : e.classList.contains("section-link") ? "  " : "") + (() => { const x = e.cloneNode(true); x.querySelectorAll(".yr, .muted").forEach((y) => y.remove()); return x.textContent.trim(); })()).join(" / "));
+  const yearHeads = () => page.$$eval(".class-list > .year-head > span", (x) => x.map((e) => e.textContent).join(" | "));
   const groups = () => page.$$eval(".test-group", (gs) => gs.map((g) => g.querySelector(".test-group-h").textContent.replace(/\s+/g, " ").trim() + ": " + [...g.querySelectorAll(".tc-title")].map((a) => a.textContent).join(", ")).join(" | "));
 
   // ---- saved data from before courses is converted ----
@@ -82,11 +83,13 @@ const OLD = {
   // ---- a new course, then sections ----
   await page.goto(base + "/#/courses");
   await page.click("#c-new");
-  assert(await page.isVisible("#c-new-form") && (await page.inputValue("#nc-year")) === St_yearNow(), "new course form, this school year chosen");
+  const yopts = await page.$$eval("#nc-year option", (o) => o.map((x) => x.textContent).join(" | "));
+  assert(await page.isVisible("#c-new-form") && (await page.inputValue("#nc-year")) === "" && yopts === ` | ${St_yearNow()} | Add year…`, "new course form: school year blank; offers this year, then Add year…: " + yopts);
   await page.fill("#nc-name", "Physics");
+  await page.selectOption("#nc-year", St_yearNow());
   await page.click("#nc-create");
   await page.waitForFunction(() => document.querySelector("#c-course-name") && document.querySelector("#c-course-name").value === "Physics");
-  assert((await page.inputValue("#c-year")) === St_yearNow() && (await page.textContent(".class-list .active .yr")) === St_yearNow().slice(0, 5) + St_yearNow().slice(7), "new course has this school year, shown small after its name: " + (await page.textContent(".class-list .active")).replace(/\s+/g, " "));
+  assert((await page.inputValue("#c-year")) === St_yearNow() && (await yearHeads()) === St_yearNow().slice(0, 5) + St_yearNow().slice(7) + " | No school year", "new course has this school year; the course list is under year headings: " + (await yearHeads()));
   assert((await navText()).startsWith("Physics / "), "this year's courses listed first (the converted ones have no school year)");
   assert(await page.evaluate(() => { const bar = document.querySelector(".section-bar"), mv = document.querySelector("#c-move"), h = document.querySelector("#class-editor h2"); return !!(bar.compareDocumentPosition(mv) & 4) && !!(mv.compareDocumentPosition(h) & 4) && !mv.closest(".danger-zone"); }), "“Move … to” sits between + Add section and the Roster");
   assert((await page.inputValue("#c-course-name")) === "Physics" && !(await page.$("#c-name")) && /One section/.test(await page.textContent(".section-bar")), "new course: one (unnamed) section, no section name to fill in");
@@ -201,12 +204,22 @@ const OLD = {
   await page.selectOption("#nc-year", "");
   await page.click("#nc-create");
   await page.waitForFunction(() => document.querySelector("#c-course-name") && document.querySelector("#c-course-name").value === "Statistics");
-  assert((await page.inputValue("#c-year")) === "" && !(await page.$(".class-list .active .yr")), "No school year: none shown");
+  assert((await page.inputValue("#c-year")) === "", "No school year chosen");
+  // "Add year…": asks for one and chooses it.
+  dialogs.push("2024-25");
+  await page.selectOption("#c-year", "add");
+  await page.waitForFunction(() => /2024–25/.test(document.querySelector(".class-list").textContent));
+  assert((await page.inputValue("#c-year")) === "2024–2025" && (await page.evaluate(() => MGStore.db.courses.find((c) => c.name === "Statistics").year)) === "2024–2025", "Add year…: 2024-25 added and chosen");
+  dialogs.push("next year");
+  await page.selectOption("#c-year", "add");
+  await page.waitForTimeout(200);
+  assert((await page.inputValue("#c-year")) === "2024–2025", "Add year… with something that isn't a year: nothing changes");
   await page.selectOption("#c-year", "2025–2026");
-  await page.waitForSelector(".class-list .active .yr");
+  await page.waitForFunction(() => /2025–26/.test(document.querySelector(".class-list").textContent));
   assert((await page.evaluate(() => MGStore.db.courses.find((c) => c.name === "Statistics").year)) === "2025–2026", "changing the school year in the course editor");
   const navOrder = (await navText()).split(" / ").filter((x) => !x.startsWith("  ")).map((x) => x.replace("#", ""));
-  assert(navOrder.indexOf("Chemistry") < navOrder.indexOf("AB Calculus") && navOrder.indexOf("Chemistry") > -1, "older years after newer, courses with no year last: " + navOrder.join(", "));
+  assert(navOrder.indexOf("Chemistry") < navOrder.indexOf("AB Calculus") && navOrder.indexOf("Chemistry") > -1 && (await yearHeads()) === "2025–26 | No school year", "older years after newer, courses with no year last: " + navOrder.join(", ") + " / " + (await yearHeads()));
+  assert((await page.$$eval("[data-arch-year]", (b) => b.map((x) => x.dataset.archYear).join())) === "2025–2026", "an Archive year button on each year (none for No school year)");
   const chem = await page.evaluate(() => MGStore.db.courses.find((c) => c.name === "Chemistry").id);
   await page.evaluate((cid) => { const t = MGStore.db.tests.find((x) => x.title === "Unit 1 Test"); MGStore.setTestCourse(t, cid); MGStore.save(); }, chem);
   await page.goto(base + "/#/tests");
@@ -219,6 +232,39 @@ const OLD = {
   await page.goto(base + `/#/test/${t1b}/print`);
   await page.waitForSelector("#preview svg");
   assert(!/2025/.test(await page.textContent("#preview")), "no school year on the printed sheets");
+
+  // ---- archive a whole school year ----
+  // A Statistics test archived on its own beforehand stays archived after a restore.
+  const own = await page.evaluate(() => { const t = MGStore.addTest(); t.title = "Old Stats Quiz"; MGStore.setTestCourse(t, MGStore.db.courses.find((c) => c.name === "Statistics").id); t.archived = true; MGStore.save(); return t.id; });
+  await page.goto(base + "/#/courses");
+  await page.waitForSelector("[data-arch-year='2025–2026']");
+  let archMsg = "";
+  page.once("dialog", (d) => { archMsg = d.message(); });
+  dialogs.push(true);
+  await page.click("[data-arch-year='2025–2026']");
+  await page.waitForSelector(".archived-years");
+  assert(/Archive 2025–26\? Its 2 courses/.test(archMsg) && /1 test move/.test(archMsg), "asks first: " + archMsg);
+  const navAfter = await navText();
+  assert(!/Chemistry|Statistics/.test(navAfter) && !/2025–26/.test(await yearHeads()), "2025–26's courses leave the course list: " + navAfter);
+  assert(/Archived years \(1\)/.test(await page.textContent(".archived-years summary")) && !(await page.$eval(".archived-years", (d) => d.open)), "under a closed “Archived years (1)”");
+  const st = await page.evaluate(() => { const t = MGStore.db.tests.find((x) => x.title === "Unit 1 Test"); return { archived: t.archived, course: MGStore.testCourse(t).name }; });
+  assert(st.archived && st.course === "Chemistry", "its test is archived, still in Chemistry");
+  await page.goto(base + "/#/tests");
+  await page.waitForSelector("#archived");
+  assert(/Archived tests \(2\)/.test(await page.textContent("#archived summary")), "Tests page: under Archived tests");
+  const t1c = await page.evaluate(() => MGStore.db.tests.find((x) => x.title === "Make-up Quiz").id);
+  await page.goto(base + `/#/test/${t1c}/build`);
+  await page.waitForSelector("#t-course");
+  const opts = await page.$$eval("#t-course option", (o) => o.map((x) => x.textContent).join(" | "));
+  assert(!/Chemistry|Statistics/.test(opts), "Build: archived courses aren't offered: " + opts);
+  const chemSec = await page.evaluate(() => MGStore.sectionsOf(MGStore.db.courses.find((c) => c.name === "Chemistry"))[0].id);
+  await page.goto(base + `/#/courses/${chemSec}`);
+  await page.waitForSelector(".archived-note [data-restore-year]");
+  assert(await page.$eval(".archived-years", (d) => d.open) && (await page.$eval(".class-list .active", (a) => !!a.closest(".archived-years"))), "an archived course still opens (its roster), its year open in the list");
+  await page.click(".archived-note [data-restore-year]");
+  await page.waitForFunction(() => !document.querySelector(".archived-years"));
+  const rs = await page.evaluate((id) => ({ unit1: MGStore.db.tests.find((x) => x.title === "Unit 1 Test").archived, own: MGStore.getTest(id).archived, courses: MGStore.db.courses.filter((c) => c.archived).length }), own);
+  assert(!rs.unit1 && rs.own && rs.courses === 0 && /Chemistry/.test(await navText()), "Restore: courses back, the year's tests back; a test archived on its own stays archived: " + JSON.stringify(rs));
 
   // ---- an old backup is converted on import ----
   const counts = await page.evaluate((old) => {
@@ -253,7 +299,8 @@ const OLD = {
   const yrs = await p2.evaluate(() => MGStore.db.courses.map((c) => `${c.name}|${c.year}|${MGStore.sectionsOf(c).map((s) => s.name).join(",")}`).join("; "));
   assert(yrs === "AB Calculus|2026–2027|D Block,E Block; Geometry|2025–2026|Block E; Precalculus|2025–2026|", "school years taken out of course and section names: " + yrs);
   assert(await p2.evaluate((d) => localStorage.getItem("multigrader.db.v1.before-school-years") === JSON.stringify(d) && localStorage.getItem("multigrader.db.v1.before-courses") === "{}", COURSES), "the data as it was is kept (the earlier copy left alone)");
-  assert((await p2.$eval(".class-list .course-head", (e) => e.textContent.replace(/\s+/g, " ").trim())) === "AB Calculus 2026–27", "shown as AB Calculus 2026–27");
+  const p2list = await p2.$$eval(".class-list > *", (els) => els.map((e) => e.textContent.replace(/\s+/g, " ").trim()).join(" / "));
+  assert(p2list === "2026–27Archive year / AB Calculus / D Block 0 / E Block 0 / 2025–26Archive year / Geometry 0 / Precalculus 0", "listed under year headings: " + p2list);
   await ctx2.close();
 
   assert(errors.length === 0, "no page errors" + (errors.length ? ": " + errors.join(" | ") : ""));

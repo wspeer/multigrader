@@ -41,10 +41,37 @@
     if (!c) return "";
     return `${esc(c.name)}${c.year ? ` <span class="yr">${esc(St.shortYear(c.year))}</span>` : ""}`;
   }
-  /* <option>s for a school-year dropdown. */
+  /* <option>s for a school-year dropdown: blank (no year), this year and
+   * any in use, then "Add year…". */
   function yearOptionsHTML(sel) {
-    return St.yearOptions().map((y) => `<option value="${y}" ${y === sel ? "selected" : ""}>${y}</option>`).join("") +
-      `<option value="" ${sel ? "" : "selected"}>No school year</option>`;
+    const ys = St.yearOptions();
+    if (sel && !ys.includes(sel)) ys.unshift(sel);
+    return `<option value="" ${sel ? "" : "selected"}></option>` +
+      ys.map((y) => `<option value="${y}" ${y === sel ? "selected" : ""}>${y}</option>`).join("") +
+      `<option value="add">Add year…</option>`;
+  }
+  /* A school-year dropdown: "Add year…" asks for one ("2027-28") and adds it;
+   * onPick(year) gets the year chosen. */
+  function wireYearSelect(sel, onPick) {
+    let prev = sel.value;
+    sel.onchange = () => {
+      if (sel.value !== "add") { prev = sel.value; if (onPick) onPick(prev); return; }
+      const typed = prompt("School year to add (e.g. 2027-2028)");
+      const n = (typed || "").trim();
+      const y = n ? (/^\d{4}$/.test(n) ? `${n}–${+n + 1}` : St.splitYear(n).year) : "";
+      if (!y) {
+        if (n) alert(`“${n}” isn't a school year. Try something like 2027-2028.`);
+        sel.value = prev;
+        return;
+      }
+      if (![...sel.options].some((o) => o.value === y)) {
+        const o = document.createElement("option");
+        o.value = o.textContent = y;
+        sel.insertBefore(o, sel.querySelector("option[value='add']"));
+      }
+      sel.value = prev = y;
+      if (onPick) onPick(y);
+    };
   }
 
   /* The sections taking a test, for its card: "Period 1, Period 3" when the
@@ -184,7 +211,7 @@
     if (!b) return;
     const t = St.getTest(b.dataset.unarchive);
     if (!t) return;
-    t.archived = false; t.updatedAt = St.now(); St.save();
+    t.archived = false; delete t.archivedWithYear; t.updatedAt = St.now(); St.save();
     track("test-restored");
     const n = b.closest(".archived-note");
     if (n) n.remove();
@@ -228,6 +255,7 @@
     $$("[data-arch]").forEach((b) => (b.onclick = () => {
       const t = St.getTest(b.dataset.arch);
       t.archived = !t.archived;
+      delete t.archivedWithYear;
       t.updatedAt = St.now();
       St.save();
       track(t.archived ? "test-archived" : "test-restored");
@@ -327,8 +355,8 @@
   function renderCourseField(t) {
     const el = $("#t-course-field");
     if (!el) return;
-    const courses = St.sortedCourses();
     const course = St.testCourse(t);
+    const courses = St.sortedCourses().filter((c) => !c.archived || c === course);
     const secs = course ? St.sectionsOf(course) : [];
     const taking = new Set(St.testSections(t).map((s) => s.id));
     el.innerHTML = courses.length ? `
@@ -1540,7 +1568,8 @@
             ${missing.map((x) => `<tr class="missing"><td>${esc(lastFirst(x.student))}</td>${classes.length > 1 ? `<td>${esc(secName(x.cls))}</td>` : ""}<td colspan="${ncols - 1 - (classes.length > 1 ? 1 : 0)}" class="muted">not scanned</td></tr>`).join("")}
           </tbody>
         </table></div>`}
-      </section>`}
+      </section>
+      ${scans.length ? `<div class="results-del"><button class="btn ghost danger small" id="r-del-all" title="Delete every scanned sheet of this test (the test, key and printed sheets stay)">Delete all scans (${scans.length})</button></div>` : ""}`}
 
       ${graded.length ? `<section class="card">
         <h2>Item analysis</h2>
@@ -1596,9 +1625,8 @@
         </table></div>
       </section>` : ""}`;
 
-    // At the bottom: delete every scan of this test, e.g. after a practice run.
-    if (scans.length && !hide) {
-      main.insertAdjacentHTML("beforeend", `<div class="danger-zone results-danger"><button class="btn ghost danger small" id="r-del-all">Delete all scans (${scans.length})</button></div>`);
+    // Between Students and Item analysis: delete every scan of this test, e.g. after a practice run.
+    if ($("#r-del-all")) {
       $("#r-del-all").onclick = () => {
         const n = scans.length;
         if (!confirm(`Delete all ${n} scanned sheet${n === 1 ? "" : "s"} of “${ttl(t)}”${fclasses.length > 1 ? ", in every section" : ""}? The test, its answer key and the printed sheets are kept, so you can scan again. This can't be undone.`)) return;
@@ -1873,15 +1901,36 @@
 
   function viewClasses(selId) {
     const courses = St.sortedCourses();
+    const active = courses.filter((c) => !c.archived), archived = courses.filter((c) => c.archived);
     // A link can name a section or a course (its first section).
-    const sel = St.getClass(selId) || St.sectionsOf(St.getCourse(selId))[0] || St.sectionsOf(courses[0])[0];
+    const sel = St.getClass(selId) || St.sectionsOf(St.getCourse(selId))[0] || St.sectionsOf(active[0] || courses[0])[0];
+    const selCourse = sel && St.courseOf(sel);
+    // Courses under school-year headings (newest first; no year last).
+    const byYear = (list) => {
+      const gs = [];
+      for (const c of list) {
+        const y = c.year || "";
+        if (!gs.length || gs[gs.length - 1].year !== y) gs.push({ year: y, courses: [] });
+        gs[gs.length - 1].courses.push(c);
+      }
+      return gs;
+    };
+    const anyYear = courses.some((c) => c.year);
+    const courseNav = (c) => {
+      const secs = St.sectionsOf(c);
+      const name = anyYear ? esc(c.name) : courseHTML(c);
+      if (secs.length === 1) return `<a href="#/courses/${secs[0].id}" class="course-link ${sel === secs[0] ? "active" : ""}"><span>${name}</span> <span class="muted">${secs[0].students.length}</span></a>`;
+      return `<div class="course-head">${name}</div>` + secs.map((s) => `<a href="#/courses/${s.id}" class="section-link ${sel === s ? "active" : ""}">${esc(s.name || "(unnamed section)")} <span class="muted">${s.students.length}</span></a>`).join("");
+    };
+    const yearHead = (g, btn) => anyYear ? `<div class="year-head"><span>${g.year ? esc(St.shortYear(g.year)) : "No school year"}</span>${g.year ? btn(g.year) : ""}</div>` : "";
+    const archYears = byYear(archived);
     main.innerHTML = `
       <div class="page-head"><h1>Courses</h1><button class="btn primary" id="c-new">+ New course</button></div>
       <section class="card new-course ${courses.length ? "hidden" : ""}" id="c-new-form">
         ${courses.length ? "" : `<p>Add a course (e.g. AB Calculus), then enter its roster manually or by uploading a screenshot. A course taught to several groups can have sections (e.g. D Block, E Block), each with its own roster.</p>`}
         <div class="form-row">
           <label class="grow">Course name <input id="nc-name" placeholder="e.g. AB Calculus"/></label>
-          <label>School year <select id="nc-year">${yearOptionsHTML(St.schoolYearNow())}</select></label>
+          <label>School year <select id="nc-year">${yearOptionsHTML("")}</select></label>
         </div>
         <p class="muted small">You can add sections, like E Block, afterwards.</p>
         <div class="btn-row"><button class="btn primary" id="nc-create">Create course</button>${courses.length ? `<button class="btn ghost" id="nc-cancel">Cancel</button>` : ""}</div>
@@ -1889,11 +1938,12 @@
       ${courses.length === 0 ? "" : `
       <div class="classes-grid">
         <nav class="class-list card">
-          ${courses.map((c) => {
-            const secs = St.sectionsOf(c);
-            if (secs.length === 1) return `<a href="#/courses/${secs[0].id}" class="course-link ${sel === secs[0] ? "active" : ""}"><span>${courseHTML(c)}</span> <span class="muted">${secs[0].students.length}</span></a>`;
-            return `<div class="course-head">${courseHTML(c)}</div>` + secs.map((s) => `<a href="#/courses/${s.id}" class="section-link ${sel === s ? "active" : ""}">${esc(s.name || "(unnamed section)")} <span class="muted">${s.students.length}</span></a>`).join("");
-          }).join("")}
+          ${byYear(active).map((g) => yearHead(g, (y) => `<button type="button" class="link-btn" data-arch-year="${y}" title="Hide this year's courses from the course lists and move their tests to Archived tests">Archive year</button>`) + g.courses.map(courseNav).join("")).join("")}
+          ${active.length ? "" : `<p class="muted small nav-empty">Every course is archived.</p>`}
+          ${archived.length ? `<details class="archived-years" ${selCourse && selCourse.archived ? "open" : ""}>
+            <summary>Archived years (${archYears.length})</summary>
+            ${archYears.map((g) => yearHead(g, (y) => `<button type="button" class="link-btn" data-restore-year="${y}">Restore</button>`) + g.courses.map(courseNav).join("")).join("")}
+          </details>` : ""}
         </nav>
         <section class="card" id="class-editor"></section>
       </div>`}`;
@@ -1910,8 +1960,28 @@
       location.hash = `#/courses/${St.sectionsOf(c)[0].id}`;
     };
     $("#nc-create").onclick = create;
-    $("#nc-name").onkeydown = (e) => { if (e.key === "Enter") create(); if (e.key === "Escape" && $("#nc-cancel")) $("#nc-cancel").click(); };
+    wireYearSelect($("#nc-year"));
     if (sel) renderClassEditor(sel);
+    $$("[data-arch-year]").forEach((b) => (b.onclick = () => {
+      const y = b.dataset.archYear, sy = St.shortYear(y);
+      const cs = St.db.courses.filter((c) => c.year === y && !c.archived);
+      const nT = St.db.tests.filter((t) => !t.archived && cs.includes(St.testCourse(t))).length;
+      if (!confirm(`Archive ${sy}? Its ${cs.length} course${cs.length === 1 ? "" : "s"} leave the course lists (they're kept under Archived years on this page)${nT ? `, and ${nT} test${nT === 1 ? " moves" : "s move"} to Archived tests` : ""}. Results and rosters are kept, sheets still scan, and you can restore the year.`)) return;
+      const r = St.archiveYear(y);
+      track("year-archived");
+      toast(`Archived ${sy}: ${r.courses} course${r.courses === 1 ? "" : "s"}, ${r.tests} test${r.tests === 1 ? "" : "s"}.`);
+      location.hash = "#/courses";
+      viewClasses();
+    }));
+    $$("[data-restore-year]").forEach((b) => (b.onclick = (e) => {
+      e.preventDefault();
+      const y = b.dataset.restoreYear;
+      const r = St.restoreYear(y);
+      track("year-restored");
+      toast(`Restored ${St.shortYear(y)}: ${r.courses} course${r.courses === 1 ? "" : "s"}, ${r.tests} test${r.tests === 1 ? "" : "s"}.`);
+      viewClasses(sel && sel.id);
+    }));
+    $("#nc-name").onkeydown = (e) => { if (e.key === "Enter") create(); if (e.key === "Escape" && $("#nc-cancel")) $("#nc-cancel").click(); };
   }
 
   function renderClassEditor(cls) {
@@ -1920,8 +1990,9 @@
     const course = St.courseOf(cls);
     const secs = St.sectionsOf(course);
     const multi = secs.length > 1;
-    const others = St.sortedCourses().filter((c) => c !== course);
+    const others = St.sortedCourses().filter((c) => c !== course && !c.archived);
     el.innerHTML = `
+      ${course.archived ? `<p class="archived-note small">Archived with ${esc(St.shortYear(course.year))}: hidden from the course lists. <button type="button" class="btn small" data-restore-year="${esc(course.year)}">Restore ${esc(St.shortYear(course.year))}</button></p>` : ""}
       <div class="form-row">
         <label class="grow">Course <input id="c-course-name" value="${esc(course.name)}"/></label>
         <label>School year <select id="c-year">${yearOptionsHTML(course.year || "")}</select></label>
@@ -1951,7 +2022,7 @@
       </div>`;
     $("#c-course-name").oninput = (e) => { course.name = e.target.value; course.updatedAt = St.now(); saveSoon(); };
     $("#c-course-name").onchange = () => { if (!course.name.trim()) course.name = "Untitled course"; St.save(); viewClasses(cls.id); };
-    $("#c-year").onchange = (e) => { course.year = e.target.value; course.updatedAt = St.now(); St.save(); viewClasses(cls.id); };
+    wireYearSelect($("#c-year"), (y) => { course.year = y; course.updatedAt = St.now(); St.save(); viewClasses(cls.id); });
     if ($("#c-name")) {
       $("#c-name").oninput = (e) => { cls.name = e.target.value; cls.updatedAt = St.now(); saveSoon(); };
       $("#c-name").onchange = () => { cls.name = cls.name.trim(); St.save(); viewClasses(cls.id); };

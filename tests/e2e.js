@@ -390,9 +390,8 @@ function assert(cond, msg) { if (!cond) { throw new Error("ASSERT: " + msg); } c
   const extraId = await page.evaluate(() => { const t = MGStore.addTest(); t.title = "Draft quiz"; MGStore.setTestCourse(t, null); MGStore.save(); return t.id; });
   await page.goto(base + "/#/tests");
   await page.waitForSelector(".test-group-h");
-  const YR = await page.evaluate(() => MGStore.shortYear(MGStore.schoolYearNow())); // "2026–27"
   const groupsShown = await page.$$eval(".test-group", (gs) => gs.map((g) => g.querySelector(".test-group-h").textContent.replace(/\s+/g, " ").trim() + ": " + [...g.querySelectorAll(".tc-title")].map((a) => a.textContent).join(", ")));
-  assert(groupsShown.join(" | ") === `Not assigned to a course 1 test: Draft quiz | Algebra II – Period 3 ${YR} 1 test: Unit 4 Test: Quadratics`, "Tests page grouped by course, unassigned first: " + groupsShown.join(" | "));
+  assert(groupsShown.join(" | ") === "Not assigned to a course 1 test: Draft quiz | Algebra II – Period 3 1 test: Unit 4 Test: Quadratics", "Tests page grouped by course, unassigned first: " + groupsShown.join(" | "));
   await page.evaluate((id) => { MGStore.deleteTest(MGStore.getTest(id)); }, extraId);
   await page.goto(base + `/#/test/${testId}/results`);
   await page.waitForSelector(".items tbody tr");
@@ -497,7 +496,8 @@ function assert(cond, msg) { if (!cond) { throw new Error("ASSERT: " + msg); } c
 
   // ---- Delete all scans (on the second device) ----
   await page2.waitForSelector("#r-del-all");
-  assert((await page2.textContent("#r-del-all")).trim() === "Delete all scans (5)", "Results: Delete all scans (5), at the bottom");
+  assert((await page2.textContent("#r-del-all")).trim() === "Delete all scans (5)", "Results: Delete all scans (5)");
+  assert(await page2.evaluate(() => { const b = document.querySelector("#r-del-all"), hs = [...document.querySelectorAll("main h2")]; const stu = hs.find((h) => h.textContent === "Students"), ia = hs.find((h) => h.textContent === "Item analysis"); return !!(stu.compareDocumentPosition(b) & 4) && !!(b.compareDocumentPosition(ia) & 4); }), "between Students and Item analysis");
   let delMsg = "";
   page2.once("dialog", (d) => { delMsg = d.message(); d.accept(); });
   await page2.click("#r-del-all");

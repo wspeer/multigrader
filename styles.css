@@ -408,3 +408,15 @@ body.phone-mode .nav { display: none; }
 .new-course .form-row { margin-bottom: 4px; }
 .new-course p.muted { margin: 0 0 12px; }
 .move-row { margin: -6px 0 16px; }
+
+/* Courses grouped by school year; archived years at the bottom of the list. */
+.link-btn { background: none; border: 0; padding: 0; font: inherit; font-size: 0.75rem; font-weight: 500; color: #8a96a8; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+.link-btn:hover { color: var(--brand); }
+.class-list .year-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; padding: 12px 12px 4px; font-size: 0.75rem; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: #8a96a8; }
+.class-list .year-head:first-child { padding-top: 4px; }
+.class-list .year-head .link-btn { text-transform: none; letter-spacing: 0; }
+.archived-years { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 8px; display: flex; flex-direction: column; }
+.archived-years > summary { cursor: pointer; padding: 4px 12px; font-size: 0.85rem; font-weight: 600; color: #6b7686; }
+.archived-years a { opacity: 0.8; }
+.nav-empty { padding: 8px 12px; margin: 0; }
+.results-del { display: flex; justify-content: flex-end; margin: -10px 0 18px; }

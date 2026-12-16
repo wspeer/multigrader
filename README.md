@@ -8,10 +8,18 @@ stored in your browser on your device.
 
 ## How it works
 
-1. **Courses.** Create a course (e.g. *AB Calculus*) and add its roster. Each
-   course has a **school year** (this one, 2026–2027, unless you choose
-   another or none), shown small and grey after its name on the Courses page,
-   Tests page and course lists; courses are listed newest year first. A year
+1. **Courses.** Create a course (e.g. *AB Calculus*) and add its roster. A
+   course can have a **school year**: the dropdown starts blank and offers
+   this year (2026–2027) and any year already in use, with **Add year…** at
+   the bottom for another (e.g. 2027-2028). It's shown small and grey after
+   the course name on the Tests page and in course lists; on the Courses page, courses are listed under
+   year headings, newest first. **Archive year** (beside a year's heading)
+   hides that year's courses from the course lists, keeping them under
+   **Archived years** at the bottom of the list, where you can still open
+   their rosters, and moves their tests to **Archived tests**. Results are
+   kept and sheets still scan. **Restore** brings the courses back, with the
+   tests archived along with them; a test you'd archived on its own stays
+   archived. A year
    typed into a name ("AB Calculus 2026-27", "(2025–2026)", "SY 2026-27") is
    taken out of the name and used as the year, including in names saved
    before school years existed. It isn't printed on the sheets. A
@@ -110,7 +118,7 @@ stored in your browser on your device.
      ready to paste into a spreadsheet column beside the same roster. It
      copies only the section shown.
    - Export results as CSV.
-   - **Delete all scans** (at the bottom of the page) removes every scanned
+   - **Delete all scans** (between Students and Item analysis) removes every scanned
      sheet of the test, after asking, e.g. after a practice run. The test,
      its key and the printed sheets stay, so the sheets can be scanned again.
    - **Hide individual scores**, for showing the page to the class (on a
@@ -365,7 +373,7 @@ Run the tests (needs Node and Playwright):
 node tests/run-scanner-tests.js   # 21 synthetic photos: tilt, rotation, curl, shadow, blur, blurry webcam…
 node tests/run-stress-tests.js    # 60 random sheets × marking styles × photo conditions; no unflagged misreads
 node tests/e2e.js                 # course → test → print → fill + photograph → scan → results
-node tests/e2e-courses.js         # courses, sections, school years; old classes converted; archive
+node tests/e2e-courses.js         # courses, sections, school years; old classes converted; archive tests and years
 node tests/e2e-versions.js        # versions, either / all-required keys, missing version bubble
 node tests/latex-test.js          # finding and reordering questions in .tex files
 node tests/e2e-latex.js           # upload .tex → key from \CorrectChoice → shuffle → download

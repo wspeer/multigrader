@@ -124,10 +124,36 @@
       .sort((a, b) => (b[0].year || "").localeCompare(a[0].year || "") || a[1] - b[1])
       .map((x) => x[0]);
   }
-  /* School years to offer: last, this and next year, and any in use. */
+  /* Courses in use (not archived with their school year). */
+  function activeCourses() { return db.courses.filter((c) => !c.archived); }
+  /* Archive a school year: its courses leave the course lists and its tests go
+   * to Archived tests (results kept; sheets still scan). Restoring the year
+   * brings back the courses and the tests archived with it (not tests
+   * archived on their own before). */
+  function archiveYear(year) {
+    const cs = db.courses.filter((c) => c.year && c.year === year && !c.archived);
+    const ids = new Set(cs.map((c) => c.id));
+    let nTests = 0;
+    for (const c of cs) { c.archived = true; c.updatedAt = now(); }
+    for (const t of db.tests) {
+      const c = testCourse(t);
+      if (!c || !ids.has(c.id) || t.archived) continue;
+      t.archived = true; t.archivedWithYear = year; t.updatedAt = now(); nTests++;
+    }
+    save();
+    return { courses: cs.length, tests: nTests };
+  }
+  function restoreYear(year) {
+    let nCourses = 0, nTests = 0;
+    for (const c of db.courses) if (c.archived && c.year === year) { c.archived = false; c.updatedAt = now(); nCourses++; }
+    for (const t of db.tests) if (t.archived && t.archivedWithYear === year) { t.archived = false; delete t.archivedWithYear; t.updatedAt = now(); nTests++; }
+    save();
+    return { courses: nCourses, tests: nTests };
+  }
+
+  /* School years to offer: this one and any in use (more via "Add year…"). */
   function yearOptions() {
-    const cur = +schoolYearNow().slice(0, 4);
-    const ys = new Set([cur + 1, cur, cur - 1].map((y) => `${y}–${y + 1}`));
+    const ys = new Set([schoolYearNow()]);
     for (const c of db.courses) if (c.year) ys.add(c.year);
     return [...ys].sort().reverse();
   }
@@ -305,7 +331,7 @@
       code: newTestCode(),
       title: "",
       date: today(),
-      courseId: db.courses.length === 1 ? db.courses[0].id : null,
+      courseId: activeCourses().length === 1 ? activeCourses()[0].id : null,
       skipSections: [],
       sections: [{ id: uid(), count: 10, type: "AE", points: 1, key: [] }],
       sheets: [],
@@ -736,7 +762,7 @@
     get db() { return db; },
     save, uid, now, today, onChange: (f) => listeners.push(f),
     getClass, studentName, sortedStudents, findStudent, parseRoster, addClass,
-    getCourse, sectionsOf, schoolYearNow, shortYear, splitYear, courseTitle, sortedCourses, yearOptions, courseOf, sectionLabel, sectionName, splitClassName, testSections, testCourse, setTestCourse,
+    getCourse, sectionsOf, schoolYearNow, shortYear, splitYear, courseTitle, sortedCourses, yearOptions, activeCourses, archiveYear, restoreYear, courseOf, sectionLabel, sectionName, splitClassName, testSections, testCourse, setTestCourse,
     addCourse, addSection, deleteSection, deleteCourse, moveSection, normalize,
     getTest, testByCode, addTest, duplicateTest, deleteTest, flatKey, questionPoints,
     keyInfo, makeKey, keyCorrect, keyText, sectionOrder, setSectionOrder, versionMap, versionKey,
