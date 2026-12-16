@@ -1576,7 +1576,7 @@
         <h2>Students</h2>
         ${graded.length === 0 && missing.length === 0 ? `<p class="muted">Nothing scanned yet. Go to <a href="#/test/${t.id}/scan">3 · Scan</a>.</p>` : `
         <div class="table-wrap"><table class="table">
-          <thead><tr><th>${sortButton("name-sort", "Student", ui(t).studentSort, "name", ["A–Z", "Z–A"], "Sort by last name: A–Z, Z–A, or back to the usual order")}</th>${classes.length > 1 ? "<th>Section</th>" : ""}${hasV ? "<th>Ver.</th>" : ""}<th class="num"><span class="th-score">${named.length ? `<button type="button" class="th-copy" id="r-copy" title="Copy scores: each student's raw score, one per line, A–Z by last name (a blank line for anyone not scanned), to paste into a spreadsheet column" aria-label="Copy scores"><svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><rect x="5" y="5" width="8.5" height="9" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M3.5 10.5h-.2A1.3 1.3 0 0 1 2 9.2V3.3A1.3 1.3 0 0 1 3.3 2h5.4A1.3 1.3 0 0 1 10 3.3v.2" fill="none" stroke="currentColor" stroke-width="1.4"/></svg></button>` : ""}${sortButton("student-sort", "Score", ui(t).studentSort, "score", ["lowest first", "highest first"], "Sort by score: lowest first, highest first, or back to name order")}</span></th><th class="num">%</th><th>Check</th><th>Scanned</th><th></th></tr></thead>
+          <thead><tr><th>${sortButton("name-sort", "Student", ui(t).studentSort, "name", ["A–Z", "Z–A"], "Sort by last name: A–Z, Z–A, or back to the usual order")}</th>${classes.length > 1 ? "<th>Section</th>" : ""}${hasV ? "<th>Ver.</th>" : ""}<th class="num"><span class="th-score">${named.length ? `<button type="button" class="th-copy" id="r-copy" title="Copy scores: each student's raw score, one per line, A–Z by last name (a blank line for anyone not scanned), to paste into a spreadsheet column" aria-label="Copy scores">copy</button>` : ""}${sortButton("student-sort", "Score", ui(t).studentSort, "score", ["lowest first", "highest first"], "Sort by score: lowest first, highest first, or back to name order")}</span></th><th class="num">%</th><th>Check</th><th>Scanned</th><th></th></tr></thead>
           <tbody>
             ${(() => {
               const rowHTML = (r) => r.student ? `<tr>
@@ -1757,7 +1757,8 @@
       }
       const cb = $("#r-copy");
       cb.classList.add("done");
-      setTimeout(() => cb.classList.remove("done"), 1500);
+      cb.textContent = "copied";
+      setTimeout(() => { cb.classList.remove("done"); cb.textContent = "copy"; }, 1500);
       const blanks = people.filter((x) => !x.v).length;
       toast(`Copied ${people.length - blanks} score${people.length - blanks === 1 ? "" : "s"}${filter ? ` for ${esc(secName(fclasses.find((c) => c.id === filter)) || "this section")}` : ""}, one per line, A–Z by last name${blanks ? ` (${blanks} blank for not scanned)` : ""}. Paste into a spreadsheet column.`);
       track("results-copy-scores");
@@ -1787,6 +1788,18 @@
     m.classList.add("hidden");
     m.innerHTML = "";
     document.body.classList.remove("modal-open");
+  }
+
+  /* An element's position under root, as child indexes (to find its redrawn twin). */
+  function pathIn(root, el) {
+    const p = [];
+    for (let x = el; x && x !== root; x = x.parentElement) p.unshift([...x.parentElement.children].indexOf(x));
+    return p;
+  }
+  function atPath(root, p) {
+    let x = root;
+    for (const i of p) { x = x && x.children[i]; }
+    return x;
   }
 
   async function openReview(scanId, onDone) {
@@ -1829,6 +1842,10 @@
         for (const b of v.bubbles) if (b.label === g.version) overlay += `<circle cx="${b.cx + dx}" cy="${b.cy + dy}" r="${L.BUBBLE_R + 0.7}" fill="none" stroke="#2457c5" stroke-width="0.7" ${g.versionInferred ? 'stroke-dasharray="1 0.8"' : ""}/>`;
       }
       const readV = scan.version || "";
+      // Redrawn after each change (✓ Confirm, a letter fixed): keep every
+      // scrolled area where it was, rather than jumping back to the top.
+      const scrolled = [m, ...m.querySelectorAll("*")].filter((x) => x.scrollTop || x.scrollLeft)
+        .map((x) => ({ path: x === m ? [] : pathIn(m, x), top: x.scrollTop, left: x.scrollLeft }));
       m.innerHTML = `
         <div class="modal-box review">
           <div class="modal-head">
@@ -1884,6 +1901,10 @@
             <button class="btn primary" id="m-done">Done</button>
           </div>
         </div>`;
+      const keepScroll = () => { for (const s of scrolled) { const x = atPath(m, s.path); if (x) { x.scrollTop = s.top; x.scrollLeft = s.left; } } };
+      keepScroll();
+      // Again once the scan's picture is back (until then the page is shorter).
+      if (scrolled.length) $$("img", m).forEach((im) => { if (!im.complete) im.addEventListener("load", keepScroll, { once: true }); });
       const touch = () => { scan.updatedAt = St.now(); St.save(); render(); };
       $("#m-close").onclick = done;
       $("#m-done").onclick = done;

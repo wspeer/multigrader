@@ -207,6 +207,19 @@ function assert(cond, msg) { if (!cond) { throw new Error("ASSERT: " + msg); } c
   assert((await page.textContent(".score-big")) === scoreBefore, "confirming doesn't change the score");
   await page.click(`.ov-row[data-i='${firstFlag}'] [data-unok]`);
   assert(!!(await page.$(`.ov-row[data-i='${firstFlag}'].flag`)), "undo puts the flag back");
+  // ✓ Confirm further down keeps the scrolled position (no jump to the top).
+  await page.setViewportSize({ width: 1280, height: 560 });
+  const lastFlag = await page.$$eval(".ov-row.flag", (r) => r[r.length - 1].dataset.i);
+  const scrollOf = () => page.$eval(`.ov-row[data-i='${lastFlag}']`, (r) => { let x = r.parentElement; while (x && !(x.scrollHeight > x.clientHeight + 2 && /auto|scroll/.test(getComputedStyle(x).overflowY))) x = x.parentElement; return x ? x.scrollTop : -1; });
+  const maxScroll = () => page.$eval(".review-body", (x) => x.scrollHeight - x.clientHeight);
+  await page.$eval(`.ov-row[data-i='${lastFlag}']`, (r) => r.scrollIntoView({ block: "center" }));
+  const sBefore = await scrollOf();
+  await page.click(`.ov-row[data-i='${lastFlag}'] [data-ok]`);
+  const sAfter = await scrollOf();
+  // (Where it was, or as near as the now slightly shorter list allows.)
+  assert(sBefore > 0 && Math.abs(sAfter - Math.min(sBefore, await maxScroll())) < 2, `✓ Confirm keeps the review scrolled where it was (${sBefore} → ${sAfter}), not back at the top`);
+  await page.click(`.ov-row[data-i='${lastFlag}'] [data-unok]`); // flagged again, for Confirm all below
+  await page.setViewportSize({ width: 1280, height: 900 });
   await page.click("#ok-all");
   assert(!(await page.$(".ov-row.flag")) && /Everything has been checked/.test(await page.textContent(".check-bar")), "Confirm all as read clears every flag");
   await page.click("#m-done");
@@ -377,6 +390,7 @@ function assert(cond, msg) { if (!cond) { throw new Error("ASSERT: " + msg); } c
   assert(nResp === okafor.length, "item analysis counts only Period 5's sheets");
   await page.click("#r-copy");
   assert((await page.evaluate(() => navigator.clipboard.readText())) === String(okafor[okafor.length - 1].score) && /for Period 5/.test(await page.textContent("#toast")), "Copy scores copies only Period 5");
+  assert((await page.textContent("#r-copy")).trim() === "copied", "“copy” briefly says “copied”");
   await page.click("[data-rcls='']");
   await page.waitForSelector("[data-rcls=''][aria-pressed='true']");
   await page.evaluate(() => {
@@ -384,7 +398,7 @@ function assert(cond, msg) { if (!cond) { throw new Error("ASSERT: " + msg); } c
     p3.students.push(...p5.students.splice(0));
     MGStore.deleteCourse(MGStore.courseOf(p5));
   });
-  assert(!!(await page.$(".th-score #r-copy")), "Copy scores is the small button beside the Score header");
+  assert(/^cop(y|ied)$/.test((await page.textContent(".th-score #r-copy")).trim()), "the word “copy” beside the Score header");
 
   // ---- Tests page: grouped by class, tests without a class first ----
   const extraId = await page.evaluate(() => { const t = MGStore.addTest(); t.title = "Draft quiz"; MGStore.setTestCourse(t, null); MGStore.save(); return t.id; });

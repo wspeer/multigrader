@@ -118,11 +118,10 @@
     if (!c) return "";
     return c.year ? `${c.name} (${shortYear(c.year)})` : c.name;
   }
-  /* Courses, the latest school year first (no year last), otherwise as added. */
+  /* Courses, the latest school year first (no year last), then A–Z. */
   function sortedCourses() {
-    return db.courses.map((c, i) => [c, i])
-      .sort((a, b) => (b[0].year || "").localeCompare(a[0].year || "") || a[1] - b[1])
-      .map((x) => x[0]);
+    return db.courses.slice()
+      .sort((a, b) => (b.year || "").localeCompare(a.year || "") || natural(a, b));
   }
   /* Courses in use (not archived with their school year). */
   function activeCourses() { return db.courses.filter((c) => !c.archived); }

@@ -13,7 +13,7 @@ stored in your browser on your device.
    this year (2026–2027) and any year already in use, with **Add year…** at
    the bottom for another (e.g. 2027-2028). It's shown small and grey after
    the course name on the Tests page and in course lists; on the Courses page, courses are listed under
-   year headings, newest first. **Archive year** (beside a year's heading)
+   year headings, newest first, A–Z within each year. **Archive year** (beside a year's heading)
    hides that year's courses from the course lists, keeping them under
    **Archived years** at the bottom of the list, where you can still open
    their rosters, and moves their tests to **Archived tests**. Results are
@@ -117,7 +117,7 @@ stored in your browser on your device.
      so a copy can't be scanned (or altered and resubmitted). If a scan's image
      isn't on this device (it was scanned elsewhere), a clean drawn copy is used
      for that student instead.
-   - The small copy button beside the **Score** header copies each student's raw score, one per line in
+   - The small **copy** link beside the **Score** header copies each student's raw score, one per line in
      alphabetical order by last name (a blank line for anyone not scanned),
      ready to paste into a spreadsheet column beside the same roster. It
      copies only the section shown.
