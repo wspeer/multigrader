@@ -1355,9 +1355,14 @@
       const g = St.grade(t, scan);
       return { scan, student: f && f.student, cls: f && f.cls, g, nflag: St.flagCount(scan, g) };
     });
+    // Classes to filter by: the test's, plus any a scanned student is in.
+    const fclasses = classes.slice();
+    for (const r of rows) if (r.cls && !fclasses.some((c) => c.id === r.cls.id)) fclasses.push(r.cls);
     const inFilter = (r) => (!filter || (r.cls && r.cls.id === filter)) && (!vfilter || r.g.version === vfilter);
     const named = rows.filter((r) => r.student && inFilter(r)).sort((a, b) => (a.student.last + a.student.first).localeCompare(b.student.last + b.student.first));
-    const unassigned = rows.filter((r) => !r.student && (!filter || !r.scan.studentId) && (!vfilter || r.g.version === vfilter));
+    // Blank sheets not matched to a student belong to no class: left out while a class is chosen.
+    const unassigned = rows.filter((r) => !r.student && !filter && (!vfilter || r.g.version === vfilter));
+    const leftOut = filter ? rows.filter((r) => !r.student && (!vfilter || r.g.version === vfilter)).length : 0;
     const scannedIds = new Set(rows.filter((r) => r.student).map((r) => r.student.id));
     const missing = vfilter ? [] : roster.filter((x) => !scannedIds.has(x.student.id) && (!filter || x.cls.id === filter));
     const graded = named.concat(unassigned);
@@ -1372,19 +1377,31 @@
     const qc = L.questionChoices(t);
     const vcol = (r) => hasV ? `<td>${r.g.version}${r.g.versionInferred ? `<span class="warn-txt" title="Version not bubbled clearly; graded as the best-matching version">?</span>` : ""}</td>` : "";
     const ncols = 6 + (classes.length > 1 ? 1 : 0) + (hasV ? 1 : 0);
+    // Raw scores, one per line, A–Z by last name (a blank line for anyone not
+    // scanned), to paste into a spreadsheet column next to the same roster.
+    const scoreColumn = () => {
+      const latest = new Map();
+      for (const r of named) { const o = latest.get(r.student.id); if (!o || (r.scan.scannedAt || 0) > (o.scan.scannedAt || 0)) latest.set(r.student.id, r); }
+      const people = [...latest.values()].map((r) => ({ s: r.student, v: fmtPts(r.g.score) })).concat(missing.map((x) => ({ s: x.student, v: "" })));
+      const key = (x) => `${x.s.last} ${x.s.first}`.toLowerCase();
+      people.sort((a, b) => key(a).localeCompare(key(b)));
+      return people;
+    };
     // Class view: only whole-class numbers (no names, individual scores, high or low).
     const hide = scoresHidden();
 
     main.innerHTML = `
       ${testHeader(t, "results")}
       <div class="results-top">
-        ${classes.length > 1 ? `<label>Class <select id="r-filter"><option value="">All classes</option>${classes.map((c) => `<option value="${c.id}" ${filter === c.id ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select></label>` : ""}
+        ${fclasses.length > 1 ? `<div class="class-pick" role="group" aria-label="Class"><span class="class-pick-l">Class</span>${[{ id: "", name: "All classes" }].concat(fclasses).map((c) => `<button type="button" class="btn small ${filter === c.id ? "primary" : ""}" data-rcls="${c.id}" aria-pressed="${filter === c.id}">${esc(c.name)}</button>`).join("")}</div>` : ""}
         ${hasV ? `<label>Version <select id="r-vfilter"><option value="">All versions</option>${vlabels.map((v) => `<option value="${v}" ${vfilter === v ? "selected" : ""}>Version ${v}</option>`).join("")}</select></label>` : ""}
         <div class="spacer"></div>
         <button class="btn primary" id="r-hide" aria-pressed="${hide}" title="${hide ? "Show the student list, individual scores, high and low again" : "Hide the student list, individual scores, high and low, so you can show this page to the class"}">${hide ? "Show individual scores" : "Hide individual scores"}</button>
         ${hide ? "" : `<button class="btn" id="r-graded" ${graded.length ? "" : "disabled"} title="One graded copy per student to hand back: their own scanned sheet with the correct answers circled, ✓/✗ and their score">⬇ Graded copies of all bubble sheets (PDF)</button>
+        <button class="btn" id="r-copy" ${named.length ? "" : "disabled"} title="Copies each student's raw score, one per line in alphabetical order by last name (a blank line for anyone not scanned), to paste into a spreadsheet column">Copy scores</button>
         <button class="btn" id="r-csv" ${graded.length ? "" : "disabled"}>Export CSV</button>`}
       </div>
+      ${leftOut ? `<p class="muted small">${leftOut} blank sheet${leftOut === 1 ? " isn't" : "s aren't"} matched to a student, so ${leftOut === 1 ? "it's" : "they're"} not in any class and left out here. Choose <strong>All classes</strong> to match ${leftOut === 1 ? "it" : "them"}.</p>` : ""}
       ${fk.some((k) => !k) ? `<div class="notice">The answer key is incomplete (${fk.filter(Boolean).length}/${fk.length}). Unkeyed questions aren't scored. <a href="#/test/${t.id}/build">Finish the key</a></div>` : ""}
       <div class="stats ${hide ? "class-view" : ""}">
         ${roster.length && !vfilter
@@ -1494,8 +1511,7 @@
       </section>` : ""}`;
 
     $("#r-hide").onclick = () => { setScoresHidden(!hide); viewResults(t); };
-    const rf = $("#r-filter");
-    if (rf) rf.onchange = () => { ui(t).filter = rf.value; viewResults(t); };
+    $$("[data-rcls]").forEach((b) => (b.onclick = () => { ui(t).filter = b.dataset.rcls; ui(t).itemOpen = null; viewResults(t); }));
     const rerender = () => { const y = window.scrollY; viewResults(t); window.scrollTo(0, y); }; // stay at the table
     // Sort headers: click the same column to go ascending → descending → off;
     // clicking another column starts sorting by that one.
@@ -1568,6 +1584,22 @@
         btn.disabled = false;
         btn.textContent = label;
       }
+    };
+    $("#r-copy").onclick = async () => {
+      const people = scoreColumn();
+      const text = people.map((x) => x.v).join("\n");
+      try { await navigator.clipboard.writeText(text); }
+      catch (e) {
+        // Older browsers: copy from a hidden text box.
+        const ta = document.createElement("textarea");
+        ta.value = text; ta.style.position = "fixed"; ta.style.opacity = "0";
+        document.body.appendChild(ta); ta.select();
+        try { document.execCommand("copy"); } catch (e2) { /* shown below */ }
+        ta.remove();
+      }
+      const blanks = people.filter((x) => !x.v).length;
+      toast(`Copied ${people.length - blanks} score${people.length - blanks === 1 ? "" : "s"}${filter ? ` for ${esc((fclasses.find((c) => c.id === filter) || {}).name || "this class")}` : ""}, one per line, A–Z by last name${blanks ? ` (${blanks} blank for not scanned)` : ""}. Paste into a spreadsheet column.`);
+      track("results-copy-scores");
     };
     $("#r-csv").onclick = () => {
       const quick = (k) => { const { letters, all } = St.keyInfo(k); return letters.length > 1 ? (all ? `[${letters}]` : `(${letters})`) : letters; };
@@ -1662,7 +1694,7 @@
             <div class="review-list">
               ${(() => {
                 const n = St.flagCount(scan, g);
-                return n ? `<div class="check-bar"><span><strong>${n} to check</strong>, highlighted below. Compare with the scan, then fix the letter or click <em>✓ Looks right</em>.</span>
+                return n ? `<div class="check-bar"><span><strong>${n} to check</strong>, highlighted below. Compare with the scan, then fix the letter or click <em>✓ Confirm</em>.</span>
                   <button class="btn small" id="ok-all">✓ Confirm all as read</button></div>`
                   : Object.keys(scan.confirmed || {}).length || Object.keys(ov).length ? `<div class="check-bar done">✓ Everything has been checked.</div>` : "";
               })()}
@@ -1679,7 +1711,7 @@
                   ${hasV && g.version !== "A" ? `<span class="muted small">= A${qnum(t, it.q)}</span>` : ""}
                   ${ki.letters.length > 1 ? `<span class="muted small">key ${esc(St.keyText(it.key))}${ki.all ? " (all)" : ""}</span>` : ""}
                   <span class="ov-note small">${edited ? `edited (read “${esc(scan.responses[i] || "blank")}”) <a href="#" data-undo="${i}">undo</a>`
-                    : flag ? `${esc(FLAG_TEXT[flag] || flag)} <button class="btn tiny" data-ok="${i}" title="The scanner read this correctly">✓ Looks right</button>`
+                    : flag ? `${esc(FLAG_TEXT[flag] || flag)} <button class="btn tiny" data-ok="${i}" title="The scanner read this correctly">✓ Confirm</button>`
                     : scan.confirmed && scan.confirmed[i] ? `<span class="good-txt">checked ✓</span> <a href="#" data-unok="${i}">undo</a>` : ""}</span>
                 </div>`;
               }).join("")}
@@ -2246,6 +2278,8 @@
       const key = res.testCode + ":" + res.sheetCode;
       cam.lastSeen = nowMs;
       if (cam.committed === key) { return; }
+      // Two reads that agree exactly (not necessarily back to back: a blurry
+      // frame in between doesn't start the wait over).
       const sig = key + "|" + res.version + "|" + res.responses.join(",");
       if (cam.lastSig === sig) {
         cam.committed = key;

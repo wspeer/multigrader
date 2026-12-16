@@ -27,6 +27,7 @@ function assert(cond, msg) { if (!cond) { throw new Error("ASSERT: " + msg); } c
   const base = `http://localhost:${srv.address().port}`;
   const browser = await chromium.launch();
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: 1, acceptDownloads: true });
+  await ctx.grantPermissions(["clipboard-read", "clipboard-write"], { origin: base });
   const page = await ctx.newPage();
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
@@ -200,7 +201,7 @@ function assert(cond, msg) { if (!cond) { throw new Error("ASSERT: " + msg); } c
   const firstFlag = await page.$eval(".ov-row.flag", (r) => r.dataset.i);
   const scoreBefore = await page.textContent(".score-big");
   await page.click(`.ov-row[data-i='${firstFlag}'] [data-ok]`);
-  assert(!(await page.$(`.ov-row[data-i='${firstFlag}'].flag`)), "✓ Looks right clears that question's highlight");
+  assert(!(await page.$(`.ov-row[data-i='${firstFlag}'].flag`)), "✓ Confirm clears that question's highlight");
   assert((await page.textContent(`.ov-row[data-i='${firstFlag}']`)).includes("checked ✓"), "the row shows it was checked");
   assert((await page.textContent(".score-big")) === scoreBefore, "confirming doesn't change the score");
   await page.click(`.ov-row[data-i='${firstFlag}'] [data-unok]`);
@@ -337,6 +338,52 @@ function assert(cond, msg) { if (!cond) { throw new Error("ASSERT: " + msg); } c
   const csvHead = fs.readFileSync(await csv19.path(), "utf8").split("\n")[0];
   assert(/,Q19,Q20,/.test(csvHead) && !/,Q1,/.test(csvHead), "CSV columns start at Q19");
   await page.evaluate(() => { delete MGStore.db.tests[0].startNum; MGStore.save(); });
+  await page.reload();
+  await page.waitForSelector(".items tbody tr");
+
+  // ---- Copy scores: one raw score per line, A–Z by last name ----
+  const wantCol = await page.evaluate(() => {
+    const t = MGStore.db.tests[0];
+    const best = new Map();
+    for (const s of MGStore.scansFor(t)) { if (!s.studentId) continue; const o = best.get(s.studentId); if (!o || (s.scannedAt || 0) > (o.scannedAt || 0)) best.set(s.studentId, s); }
+    return [...best.values()].map((s) => ({ st: MGStore.findStudent(s.studentId).student, sc: MGStore.grade(t, s).score }))
+      .sort((a, b) => `${a.st.last} ${a.st.first}`.toLowerCase().localeCompare(`${b.st.last} ${b.st.first}`.toLowerCase())).map((x) => String(x.sc)).join("\n");
+  });
+  await page.click("#r-copy");
+  const copied = await page.evaluate(() => navigator.clipboard.readText());
+  assert(copied === wantCol && copied.split("\n").length === 4, "Copy scores: 4 raw scores, one per line, A–Z by last name (a student's latest sheet): " + JSON.stringify(copied));
+  assert(/Copied 4 scores/.test(await page.textContent("#toast")), "and says so");
+  assert(!(await page.$("[data-rcls]")), "one class: no class buttons");
+
+  // ---- filter by class: students and item analysis ----
+  await page.evaluate(() => {
+    const p3 = MGStore.db.classes[0];
+    const p5 = MGStore.addClass("Period 5");
+    const i = p3.students.findIndex((x) => x.last === "Okafor");
+    p5.students.push(p3.students.splice(i, 1)[0]);
+    MGStore.save();
+  });
+  await page.reload();
+  await page.waitForSelector("[data-rcls]");
+  assert((await page.$$eval("[data-rcls]", (b) => b.map((x) => x.textContent))).join("|") === "All classes|Algebra II – Period 3|Period 5", "class buttons: All classes, plus each class a scanned student is in");
+  await page.click("[data-rcls]:has-text('Period 5')");
+  await page.waitForSelector("[data-rcls][aria-pressed='true']:has-text('Period 5')");
+  if (SHOTS) await page.screenshot({ path: path.join(SHOTS, "results-class.png") });
+  const okafor = await page.evaluate(() => { const t = MGStore.db.tests[0]; return MGStore.scansFor(t).filter((s) => s.studentId && MGStore.findStudent(s.studentId).student.last === "Okafor").map((s) => MGStore.grade(t, s)); });
+  assert((await page.$$("[data-review]")).length === okafor.length, "Period 5: only Okafor's sheet in the student list");
+  const fTotal = await page.$eval(".items [data-iq='0']", (b) => b.closest("td").textContent);
+  const nResp = [...fTotal.matchAll(/(\d+)/g)].reduce((a, m) => a + +m[1], 0);
+  assert(nResp === okafor.length, "item analysis counts only Period 5's sheets");
+  await page.click("#r-copy");
+  assert((await page.evaluate(() => navigator.clipboard.readText())) === String(okafor[okafor.length - 1].score) && /for Period 5/.test(await page.textContent("#toast")), "Copy scores copies only Period 5");
+  await page.click("[data-rcls='']");
+  await page.waitForSelector("[data-rcls=''][aria-pressed='true']");
+  await page.evaluate(() => {
+    const p3 = MGStore.db.classes[0], p5 = MGStore.db.classes.find((c) => c.name === "Period 5");
+    p3.students.push(...p5.students.splice(0));
+    MGStore.deleteClass ? MGStore.deleteClass(p5.id) : (MGStore.db.classes = MGStore.db.classes.filter((c) => c !== p5));
+    MGStore.save();
+  });
   await page.reload();
   await page.waitForSelector(".items tbody tr");
 

@@ -58,6 +58,9 @@ stored in your browser on your device.
    with the phone's camera app and grade a whole stack with *Scan photos…*.
    Sheets can be scanned in any order, sideways or upside down, and mixed across
    tests: each sheet's code strip says which test and which student it is.
+   A somewhat blurry picture (a moving hand, a camera refocusing, dim light) is
+   still read, and a blurry frame in between doesn't restart the wait; any
+   answer it isn't sure of is marked "to check".
 5. **Results.** Scores, mean/median/high/low, who hasn't been scanned, and an
    item analysis: how often each answer was chosen, with low-scoring questions
    highlighted. Headers marked ⇅ sort when clicked (once ascending, again
@@ -66,9 +69,13 @@ stored in your browser on your device.
    analysis. Click any
    response (an answer, "blank" or "multiple") to see which students gave it;
    click a name to open that student's sheet.
+   - **Class** buttons (when the students come from more than one class) show
+     one class at a time: its scores, statistics and item analysis.
+     Blank sheets not yet matched to a student are left out until you pick
+     **All classes**.
    - **Review** shows the scanned sheet with every mark outlined. Click a
      letter to fix anything misread. For a question marked "to check", click
-     **✓ Looks right** if the scanner read it correctly, or **Confirm all as
+     **✓ Confirm** if the scanner read it correctly, or **Confirm all as
      read**. The "to check" count then goes away.
    - Changing the key regrades everything.
    - **⬇ Graded copies of all bubble sheets (PDF)** makes one page per
@@ -81,6 +88,10 @@ stored in your browser on your device.
      so a copy can't be scanned (or altered and resubmitted). If a scan's image
      isn't on this device (it was scanned elsewhere), a clean drawn copy is used
      for that student instead.
+   - **Copy scores** copies each student's raw score, one per line in
+     alphabetical order by last name (a blank line for anyone not scanned),
+     ready to paste into a spreadsheet column beside the same roster. It
+     copies only the class shown.
    - Export results as CSV.
    - **Hide individual scores**, for showing the page to the class (on a
      board or projector): hides the student list, every individual score,
@@ -331,7 +342,7 @@ tests/            synthetic scanner tests + end-to-end test (Playwright)
 Run the tests (needs Node and Playwright):
 
 ```bash
-node tests/run-scanner-tests.js   # 18 synthetic photos: tilt, rotation, curl, shadow, blur, laptop webcam…
+node tests/run-scanner-tests.js   # 21 synthetic photos: tilt, rotation, curl, shadow, blur, blurry webcam…
 node tests/run-stress-tests.js    # 60 random sheets × marking styles × photo conditions; no unflagged misreads
 node tests/e2e.js                 # class → test → print → fill + photograph → scan → results
 node tests/e2e-versions.js        # versions, either / all-required keys, missing version bubble
