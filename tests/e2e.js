@@ -384,7 +384,16 @@ function assert(cond, msg) { if (!cond) { throw new Error("ASSERT: " + msg); } c
     MGStore.deleteClass ? MGStore.deleteClass(p5.id) : (MGStore.db.classes = MGStore.db.classes.filter((c) => c !== p5));
     MGStore.save();
   });
-  await page.reload();
+  assert(!!(await page.$(".th-score #r-copy")), "Copy scores is the small button beside the Score header");
+
+  // ---- Tests page: grouped by class, tests without a class first ----
+  const extraId = await page.evaluate(() => { const t = MGStore.addTest(); t.title = "Draft quiz"; t.classIds = []; MGStore.save(); return t.id; });
+  await page.goto(base + "/#/tests");
+  await page.waitForSelector(".test-group-h");
+  const groupsShown = await page.$$eval(".test-group", (gs) => gs.map((g) => g.querySelector(".test-group-h").textContent.replace(/\s+/g, " ").trim() + ": " + [...g.querySelectorAll(".tc-title")].map((a) => a.textContent).join(", ")));
+  assert(groupsShown.join(" | ") === "Not assigned to a class 1 test: Draft quiz | Algebra II – Period 3 1 test: Unit 4 Test: Quadratics", "Tests page grouped by class, unassigned first: " + groupsShown.join(" | "));
+  await page.evaluate((id) => { MGStore.deleteTest(MGStore.getTest(id)); }, extraId);
+  await page.goto(base + `/#/test/${testId}/results`);
   await page.waitForSelector(".items tbody tr");
 
   // ---- hide student scores (for showing the page to the class) ----

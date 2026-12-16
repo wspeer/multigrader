@@ -46,7 +46,9 @@ stored in your browser on your device.
    To reuse a layout, **Copy the format of another test** (under the format;
    not shown once a test file is uploaded)
    copies its sections, points and number of versions; the key stays empty.
-   **Duplicate** on the Tests page copies a whole test, key included.
+   **Duplicate** on the Tests page copies a whole test, key included. The
+   Tests page lists tests under each class (with a count), tests not yet
+   assigned to a class first; a test for two classes appears under both.
 3. **Print.** **⬇ Download PDF** gives one Letter-size page per sheet: one for
    each student with their name on it, plus optional blank sheets (the student
    writes a name, and you match it after scanning) and an answer-key sheet you
@@ -88,7 +90,7 @@ stored in your browser on your device.
      so a copy can't be scanned (or altered and resubmitted). If a scan's image
      isn't on this device (it was scanned elsewhere), a clean drawn copy is used
      for that student instead.
-   - **Copy scores** copies each student's raw score, one per line in
+   - The small copy button beside the **Score** header copies each student's raw score, one per line in
      alphabetical order by last name (a blank line for anyone not scanned),
      ready to paste into a spreadsheet column beside the same roster. It
      copies only the class shown.

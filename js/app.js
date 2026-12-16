@@ -187,7 +187,7 @@
           </ol>
         </div>` : `
         ${noClasses ? `<div class="notice">Tip: <a href="#/classes">add a class</a> so you can print sheets with student names.</div>` : ""}
-        <div class="test-list">${tests.map(testCard).join("")}</div>`}
+        ${testGroups(tests)}`}
     `;
     $("#new-test").onclick = () => { const t = St.addTest(); track("test-created"); location.hash = `#/test/${t.id}/build`; };
     $$("[data-dup]").forEach((b) => (b.onclick = async () => {
@@ -205,6 +205,25 @@
       const n = St.scansFor(t).length;
       if (confirm(`Delete "${ttl(t)}"${n ? ` and its ${n} scanned sheet${n > 1 ? "s" : ""}` : ""}? This can't be undone.`)) { St.deleteTest(t); viewTests(); }
     }));
+  }
+
+  /* Tests grouped by class (a test for two classes is under both), tests not
+   * assigned to a class first. */
+  function testGroups(tests) {
+    const groups = [];
+    const none = tests.filter((t) => !t.classIds.some((id) => St.getClass(id)));
+    if (none.length) groups.push({ name: "Not assigned to a class", tests: none, none: true });
+    for (const c of St.db.classes) {
+      const ts = tests.filter((t) => t.classIds.includes(c.id));
+      if (ts.length) groups.push({ name: c.name, tests: ts });
+    }
+    // With no classes at all, no headings are needed.
+    if (groups.length === 1 && groups[0].none) return `<div class="test-list">${tests.map(testCard).join("")}</div>`;
+    return groups.map((g) => `
+      <section class="test-group">
+        <h2 class="test-group-h">${esc(g.name)} <span class="test-group-n">${g.tests.length} test${g.tests.length === 1 ? "" : "s"}</span></h2>
+        <div class="test-list">${g.tests.map(testCard).join("")}</div>
+      </section>`).join("");
   }
 
   function testCard(t) {
@@ -1398,7 +1417,6 @@
         <div class="spacer"></div>
         <button class="btn primary" id="r-hide" aria-pressed="${hide}" title="${hide ? "Show the student list, individual scores, high and low again" : "Hide the student list, individual scores, high and low, so you can show this page to the class"}">${hide ? "Show individual scores" : "Hide individual scores"}</button>
         ${hide ? "" : `<button class="btn" id="r-graded" ${graded.length ? "" : "disabled"} title="One graded copy per student to hand back: their own scanned sheet with the correct answers circled, ✓/✗ and their score">⬇ Graded copies of all bubble sheets (PDF)</button>
-        <button class="btn" id="r-copy" ${named.length ? "" : "disabled"} title="Copies each student's raw score, one per line in alphabetical order by last name (a blank line for anyone not scanned), to paste into a spreadsheet column">Copy scores</button>
         <button class="btn" id="r-csv" ${graded.length ? "" : "disabled"}>Export CSV</button>`}
       </div>
       ${leftOut ? `<p class="muted small">${leftOut} blank sheet${leftOut === 1 ? " isn't" : "s aren't"} matched to a student, so ${leftOut === 1 ? "it's" : "they're"} not in any class and left out here. Choose <strong>All classes</strong> to match ${leftOut === 1 ? "it" : "them"}.</p>` : ""}
@@ -1429,7 +1447,7 @@
         <h2>Students</h2>
         ${graded.length === 0 && missing.length === 0 ? `<p class="muted">Nothing scanned yet. Go to <a href="#/test/${t.id}/scan">3 · Scan</a>.</p>` : `
         <div class="table-wrap"><table class="table">
-          <thead><tr><th>${sortButton("name-sort", "Student", ui(t).studentSort, "name", ["A–Z", "Z–A"], "Sort by last name: A–Z, Z–A, or back to the usual order")}</th>${classes.length > 1 ? "<th>Class</th>" : ""}${hasV ? "<th>Ver.</th>" : ""}<th class="num">${sortButton("student-sort", "Score", ui(t).studentSort, "score", ["lowest first", "highest first"], "Sort by score: lowest first, highest first, or back to name order")}</th><th class="num">%</th><th>Check</th><th>Scanned</th><th></th></tr></thead>
+          <thead><tr><th>${sortButton("name-sort", "Student", ui(t).studentSort, "name", ["A–Z", "Z–A"], "Sort by last name: A–Z, Z–A, or back to the usual order")}</th>${classes.length > 1 ? "<th>Class</th>" : ""}${hasV ? "<th>Ver.</th>" : ""}<th class="num"><span class="th-score">${named.length ? `<button type="button" class="th-copy" id="r-copy" title="Copy scores: each student's raw score, one per line, A–Z by last name (a blank line for anyone not scanned), to paste into a spreadsheet column" aria-label="Copy scores"><svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><rect x="5" y="5" width="8.5" height="9" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M3.5 10.5h-.2A1.3 1.3 0 0 1 2 9.2V3.3A1.3 1.3 0 0 1 3.3 2h5.4A1.3 1.3 0 0 1 10 3.3v.2" fill="none" stroke="currentColor" stroke-width="1.4"/></svg></button>` : ""}${sortButton("student-sort", "Score", ui(t).studentSort, "score", ["lowest first", "highest first"], "Sort by score: lowest first, highest first, or back to name order")}</span></th><th class="num">%</th><th>Check</th><th>Scanned</th><th></th></tr></thead>
           <tbody>
             ${(() => {
               const rowHTML = (r) => r.student ? `<tr>
@@ -1585,7 +1603,7 @@
         btn.textContent = label;
       }
     };
-    $("#r-copy").onclick = async () => {
+    if ($("#r-copy")) $("#r-copy").onclick = async () => {
       const people = scoreColumn();
       const text = people.map((x) => x.v).join("\n");
       try { await navigator.clipboard.writeText(text); }
@@ -1597,6 +1615,9 @@
         try { document.execCommand("copy"); } catch (e2) { /* shown below */ }
         ta.remove();
       }
+      const cb = $("#r-copy");
+      cb.classList.add("done");
+      setTimeout(() => cb.classList.remove("done"), 1500);
       const blanks = people.filter((x) => !x.v).length;
       toast(`Copied ${people.length - blanks} score${people.length - blanks === 1 ? "" : "s"}${filter ? ` for ${esc((fclasses.find((c) => c.id === filter) || {}).name || "this class")}` : ""}, one per line, A–Z by last name${blanks ? ` (${blanks} blank for not scanned)` : ""}. Paste into a spreadsheet column.`);
       track("results-copy-scores");

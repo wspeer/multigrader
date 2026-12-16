@@ -384,3 +384,10 @@ body.phone-mode .nav { display: none; }
 .first-num input { width: 5.5em; }
 .class-pick { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .class-pick-l { font-size: 0.88rem; font-weight: 600; color: #3a4658; margin-right: 2px; }
+.th-score { display: inline-flex; align-items: center; gap: 4px; }
+.th-copy { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0; border: 1px solid transparent; border-radius: 6px; background: transparent; color: #8a96a8; cursor: pointer; }
+.th-copy:hover { color: var(--brand); background: #eef3fd; border-color: #d6e1f7; }
+.th-copy.done { color: var(--good, #1a9b54); }
+.test-group { margin-bottom: 26px; }
+.test-group-h { font-size: 0.95rem; font-weight: 600; color: #4a5668; margin: 0 0 10px 2px; display: flex; align-items: baseline; gap: 8px; }
+.test-group-n { font-size: 0.8rem; font-weight: 500; color: #8a96a8; }
