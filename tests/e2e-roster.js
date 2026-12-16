@@ -47,8 +47,9 @@ const rosterHTML = `<html><body style="margin:0;font-family:'Source Sans Pro',He
   if (process.argv[2]) fs.writeFileSync(path.join(process.argv[2], "roster-shot.png"), png);
 
   await page.goto(base + "/#/classes");
-  page.once("dialog", (d) => d.accept("Algebra II"));
   await page.click("#c-new");
+  await page.fill("#nc-name", "Algebra II");
+  await page.click("#nc-create");
   await page.waitForSelector("#c-paste");
 
   // 1. CSV export with a header row.

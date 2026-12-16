@@ -34,8 +34,9 @@ const have = (cmd) => { try { execFileSync(cmd, ["-v"], { stdio: "ignore" }); re
   page.on("pageerror", (e) => errors.push(e.message));
 
   await page.goto(base + "/#/classes");
-  page.once("dialog", (d) => d.accept("Calc — Period 2"));
   await page.click("#c-new");
+  await page.fill("#nc-name", "Calc — Period 2");
+  await page.click("#nc-create");
   await page.waitForSelector("#c-paste");
   await page.fill("#c-paste", "Núñez, José\nO'Brien, Zoë\nWiśniewski, Łukasz\nChen, Ana (Annie)");
   await page.waitForSelector("#imp-add:not([disabled])");

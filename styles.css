@@ -401,3 +401,10 @@ body.phone-mode .nav { display: none; }
 .archived-tests > summary { cursor: pointer; font-weight: 600; color: #4a5668; margin-bottom: 10px; }
 .archived-tests .test-card { opacity: 0.85; }
 .archived-note { display: flex; align-items: center; gap: 10px; color: #6b7686; margin: -6px 0 10px; }
+
+/* School year after a course name: small and grey. */
+.yr { font-size: 0.78em; font-weight: 500; color: #8a96a8; margin-left: 2px; white-space: nowrap; }
+.class-list a.active .yr { color: inherit; opacity: 0.75; }
+.new-course .form-row { margin-bottom: 4px; }
+.new-course p.muted { margin: 0 0 12px; }
+.move-row { margin: -6px 0 16px; }

@@ -39,8 +39,9 @@ function assert(cond, msg) { if (!cond) { throw new Error("ASSERT: " + msg); } c
 
   // ---- class ----
   await page.goto(base + "/#/classes");
-  page.once("dialog", (d) => d.accept("Algebra II – Period 3"));
   await page.click("#c-new");
+  await page.fill("#nc-name", "Algebra II – Period 3");
+  await page.click("#nc-create");
   await page.waitForSelector("#c-paste");
   await page.fill("#c-paste", "Garcia, Maria\nChen, David\nSam Okafor\nLee\tJordan");
   await page.waitForSelector("#imp-add:not([disabled])");
@@ -389,8 +390,9 @@ function assert(cond, msg) { if (!cond) { throw new Error("ASSERT: " + msg); } c
   const extraId = await page.evaluate(() => { const t = MGStore.addTest(); t.title = "Draft quiz"; MGStore.setTestCourse(t, null); MGStore.save(); return t.id; });
   await page.goto(base + "/#/tests");
   await page.waitForSelector(".test-group-h");
+  const YR = await page.evaluate(() => MGStore.shortYear(MGStore.schoolYearNow())); // "2026–27"
   const groupsShown = await page.$$eval(".test-group", (gs) => gs.map((g) => g.querySelector(".test-group-h").textContent.replace(/\s+/g, " ").trim() + ": " + [...g.querySelectorAll(".tc-title")].map((a) => a.textContent).join(", ")));
-  assert(groupsShown.join(" | ") === "Not assigned to a course 1 test: Draft quiz | Algebra II – Period 3 1 test: Unit 4 Test: Quadratics", "Tests page grouped by course, unassigned first: " + groupsShown.join(" | "));
+  assert(groupsShown.join(" | ") === `Not assigned to a course 1 test: Draft quiz | Algebra II – Period 3 ${YR} 1 test: Unit 4 Test: Quadratics`, "Tests page grouped by course, unassigned first: " + groupsShown.join(" | "));
   await page.evaluate((id) => { MGStore.deleteTest(MGStore.getTest(id)); }, extraId);
   await page.goto(base + `/#/test/${testId}/results`);
   await page.waitForSelector(".items tbody tr");
@@ -492,6 +494,16 @@ function assert(cond, msg) { if (!cond) { throw new Error("ASSERT: " + msg); } c
   await page2.waitForSelector(".review .img-wrap img");
   assert(await page2.$eval(".review .img-wrap img", (i) => i.complete && i.naturalWidth > 500), "Review on the new device shows the scanned sheet");
   await page2.click("#m-done");
+
+  // ---- Delete all scans (on the second device) ----
+  await page2.waitForSelector("#r-del-all");
+  assert((await page2.textContent("#r-del-all")).trim() === "Delete all scans (5)", "Results: Delete all scans (5), at the bottom");
+  let delMsg = "";
+  page2.once("dialog", (d) => { delMsg = d.message(); d.accept(); });
+  await page2.click("#r-del-all");
+  await page2.waitForFunction(() => !document.querySelector("#r-del-all"));
+  const left = await page2.evaluate((id) => ({ scans: MGStore.scansFor(MGStore.getTest(id)).length, test: !!MGStore.getTest(id), sheets: MGStore.getTest(id).sheets.length }), testId);
+  assert(/Delete all 5 scanned sheets/.test(delMsg) && left.scans === 0 && left.test && left.sheets > 0, "asks first, then deletes every scan; the test and its printed sheets stay: " + JSON.stringify(left));
 
   // ---- phone-sized layout ----
   if (SHOTS) {

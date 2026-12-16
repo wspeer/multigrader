@@ -36,6 +36,17 @@
   const pct = (x) => (isFinite(x) ? Math.round(x) + "%" : "–");
   const fmtPts = (x) => (Math.round(x * 100) / 100).toString();
 
+  /* A course's name with its school year, small and grey, after it. */
+  function courseHTML(c) {
+    if (!c) return "";
+    return `${esc(c.name)}${c.year ? ` <span class="yr">${esc(St.shortYear(c.year))}</span>` : ""}`;
+  }
+  /* <option>s for a school-year dropdown. */
+  function yearOptionsHTML(sel) {
+    return St.yearOptions().map((y) => `<option value="${y}" ${y === sel ? "selected" : ""}>${y}</option>`).join("") +
+      `<option value="" ${sel ? "" : "selected"}>No school year</option>`;
+  }
+
   /* The sections taking a test, for its card: "Period 1, Period 3" when the
    * course has several and only some take it, "all 3 sections" when all do. */
   function sectionsNote(t) {
@@ -245,16 +256,16 @@
   function testGroups(tests) {
     const groups = [];
     const none = tests.filter((t) => !St.testCourse(t));
-    if (none.length) groups.push({ name: "Not assigned to a course", tests: none, none: true });
-    for (const c of St.db.courses) {
+    if (none.length) groups.push({ html: "Not assigned to a course", tests: none, none: true });
+    for (const c of St.sortedCourses()) {
       const ts = tests.filter((t) => St.testCourse(t) === c);
-      if (ts.length) groups.push({ name: c.name, tests: ts });
+      if (ts.length) groups.push({ html: courseHTML(c), tests: ts });
     }
     // With no courses at all, no headings are needed.
     if (groups.length === 1 && groups[0].none) return `<div class="test-list">${tests.map(testCard).join("")}</div>`;
     return groups.map((g) => `
       <section class="test-group">
-        <h2 class="test-group-h">${esc(g.name)} <span class="test-group-n">${g.tests.length} test${g.tests.length === 1 ? "" : "s"}</span></h2>
+        <h2 class="test-group-h">${g.html} <span class="test-group-n">${g.tests.length} test${g.tests.length === 1 ? "" : "s"}</span></h2>
         <div class="test-list">${g.tests.map(testCard).join("")}</div>
       </section>`).join("");
   }
@@ -316,12 +327,12 @@
   function renderCourseField(t) {
     const el = $("#t-course-field");
     if (!el) return;
-    const courses = St.db.courses;
+    const courses = St.sortedCourses();
     const course = St.testCourse(t);
     const secs = course ? St.sectionsOf(course) : [];
     const taking = new Set(St.testSections(t).map((s) => s.id));
     el.innerHTML = courses.length ? `
-      <label>Course <select id="t-course"><option value="">— none —</option>${courses.map((c) => `<option value="${c.id}" ${course === c ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select></label>
+      <label>Course <select id="t-course"><option value="">— none —</option>${courses.map((c) => `<option value="${c.id}" ${course === c ? "selected" : ""}>${esc(St.courseTitle(c))}</option>`).join("")}</select></label>
       ${secs.length > 1 ? `<div class="label sections-label">Sections taking this test</div><div class="check-row">${secs.map((s) => `
         <label class="check"><input type="checkbox" data-sec="${s.id}" ${taking.has(s.id) ? "checked" : ""}/> ${esc(St.sectionName(s))} <span class="muted">(${s.students.length})</span></label>`).join("")}</div>` : ""}`
       : `<div class="label">Course</div><p class="muted">No courses yet. <a href="#/courses">Add a course</a> to print named sheets.</p>`;
@@ -1585,6 +1596,17 @@
         </table></div>
       </section>` : ""}`;
 
+    // At the bottom: delete every scan of this test, e.g. after a practice run.
+    if (scans.length && !hide) {
+      main.insertAdjacentHTML("beforeend", `<div class="danger-zone results-danger"><button class="btn ghost danger small" id="r-del-all">Delete all scans (${scans.length})</button></div>`);
+      $("#r-del-all").onclick = () => {
+        const n = scans.length;
+        if (!confirm(`Delete all ${n} scanned sheet${n === 1 ? "" : "s"} of “${ttl(t)}”${fclasses.length > 1 ? ", in every section" : ""}? The test, its answer key and the printed sheets are kept, so you can scan again. This can't be undone.`)) return;
+        St.deleteScansFor(t);
+        toast(`Deleted ${n} scan${n === 1 ? "" : "s"}`);
+        viewResults(t);
+      };
+    }
     $("#r-hide").onclick = () => { setScoresHidden(!hide); viewResults(t); };
     $$("[data-rcls]").forEach((b) => (b.onclick = () => { ui(t).filter = b.dataset.rcls; ui(t).itemOpen = null; viewResults(t); }));
     const rerender = () => { const y = window.scrollY; viewResults(t); window.scrollTo(0, y); }; // stay at the table
@@ -1850,29 +1872,45 @@
    * ================================================================ */
 
   function viewClasses(selId) {
-    const courses = St.db.courses;
+    const courses = St.sortedCourses();
     // A link can name a section or a course (its first section).
     const sel = St.getClass(selId) || St.sectionsOf(St.getCourse(selId))[0] || St.sectionsOf(courses[0])[0];
     main.innerHTML = `
       <div class="page-head"><h1>Courses</h1><button class="btn primary" id="c-new">+ New course</button></div>
-      ${courses.length === 0 ? `<div class="card"><p>Add a course (e.g. AB Calculus), then enter its roster manually or by uploading a screenshot. A course taught to several groups can have sections (e.g. Period 1, Period 3), each with its own roster.</p></div>` : `
+      <section class="card new-course ${courses.length ? "hidden" : ""}" id="c-new-form">
+        ${courses.length ? "" : `<p>Add a course (e.g. AB Calculus), then enter its roster manually or by uploading a screenshot. A course taught to several groups can have sections (e.g. D Block, E Block), each with its own roster.</p>`}
+        <div class="form-row">
+          <label class="grow">Course name <input id="nc-name" placeholder="e.g. AB Calculus"/></label>
+          <label>School year <select id="nc-year">${yearOptionsHTML(St.schoolYearNow())}</select></label>
+        </div>
+        <p class="muted small">You can add sections, like E Block, afterwards.</p>
+        <div class="btn-row"><button class="btn primary" id="nc-create">Create course</button>${courses.length ? `<button class="btn ghost" id="nc-cancel">Cancel</button>` : ""}</div>
+      </section>
+      ${courses.length === 0 ? "" : `
       <div class="classes-grid">
         <nav class="class-list card">
           ${courses.map((c) => {
             const secs = St.sectionsOf(c);
-            if (secs.length === 1) return `<a href="#/courses/${secs[0].id}" class="course-link ${sel === secs[0] ? "active" : ""}">${esc(c.name)} <span class="muted">${secs[0].students.length}</span></a>`;
-            return `<div class="course-head">${esc(c.name)}</div>` + secs.map((s) => `<a href="#/courses/${s.id}" class="section-link ${sel === s ? "active" : ""}">${esc(s.name || "(unnamed section)")} <span class="muted">${s.students.length}</span></a>`).join("");
+            if (secs.length === 1) return `<a href="#/courses/${secs[0].id}" class="course-link ${sel === secs[0] ? "active" : ""}"><span>${courseHTML(c)}</span> <span class="muted">${secs[0].students.length}</span></a>`;
+            return `<div class="course-head">${courseHTML(c)}</div>` + secs.map((s) => `<a href="#/courses/${s.id}" class="section-link ${sel === s ? "active" : ""}">${esc(s.name || "(unnamed section)")} <span class="muted">${s.students.length}</span></a>`).join("");
           }).join("")}
         </nav>
         <section class="card" id="class-editor"></section>
       </div>`}`;
-    $("#c-new").onclick = () => {
-      const name = prompt("Course name (e.g. “AB Calculus”). You can add sections, like Period 3, afterwards.");
-      if (!name || !name.trim()) return;
-      const c = St.addCourse(name.trim());
+    const form = $("#c-new-form");
+    $("#c-new").onclick = () => { form.classList.remove("hidden"); $("#nc-name").focus(); };
+    if ($("#nc-cancel")) $("#nc-cancel").onclick = () => { form.classList.add("hidden"); $("#nc-name").value = ""; };
+    const create = () => {
+      const name = $("#nc-name").value.trim();
+      if (!name) { $("#nc-name").focus(); return; }
+      // A year typed into the name ("AB Calculus 2026-27") wins over the dropdown.
+      const typed = St.splitYear(name);
+      const c = St.addCourse(name, typed.year && typed.name ? undefined : $("#nc-year").value);
       track("class-created");
       location.hash = `#/courses/${St.sectionsOf(c)[0].id}`;
     };
+    $("#nc-create").onclick = create;
+    $("#nc-name").onkeydown = (e) => { if (e.key === "Enter") create(); if (e.key === "Escape" && $("#nc-cancel")) $("#nc-cancel").click(); };
     if (sel) renderClassEditor(sel);
   }
 
@@ -1882,13 +1920,15 @@
     const course = St.courseOf(cls);
     const secs = St.sectionsOf(course);
     const multi = secs.length > 1;
-    const others = St.db.courses.filter((c) => c !== course);
+    const others = St.sortedCourses().filter((c) => c !== course);
     el.innerHTML = `
       <div class="form-row">
         <label class="grow">Course <input id="c-course-name" value="${esc(course.name)}"/></label>
-        ${multi ? `<label class="grow">Section <input id="c-name" value="${esc(cls.name)}" placeholder="e.g. Period 3"/></label>` : ""}
+        <label>School year <select id="c-year">${yearOptionsHTML(course.year || "")}</select></label>
+        ${multi ? `<label class="grow">Section <input id="c-name" value="${esc(cls.name)}" placeholder="e.g. E Block"/></label>` : ""}
       </div>
       <p class="section-bar muted small">${multi ? `${secs.length} sections: ${secs.map((s) => esc(s.name || "(unnamed)")).join(", ")}` : "One section"} <button class="btn small" id="c-add-sec">+ Add section</button></p>
+      ${others.length ? `<p class="move-row small"><label class="move-sec">Move ${multi ? "this section" : "this course's roster"} to <select id="c-move"><option value="">— choose a course —</option>${others.map((c) => `<option value="${c.id}">${esc(St.courseTitle(c))}</option>`).join("")}</select></label></p>` : ""}
       <h2>Roster${multi ? ` · ${esc(cls.name || "(unnamed section)")}` : ""} <span class="muted small">(${students.length})</span></h2>
       ${students.length ? `<div class="table-wrap"><table class="table roster">
         <thead><tr><th>First</th><th>Last</th><th class="form-col">Form <span class="muted">(optional)</span></th><th></th></tr></thead>
@@ -1906,12 +1946,12 @@
         <div id="c-preview"></div>
       </div>
       <div class="danger-zone">
-        ${others.length ? `<label class="small move-sec">Move ${multi ? "this section" : "this course's roster"} to <select id="c-move"><option value="">— choose a course —</option>${others.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join("")}</select></label>` : ""}
         ${multi ? `<button class="btn ghost danger small" id="c-del">Delete section</button>` : ""}
         <button class="btn ghost danger small" id="c-del-course">Delete course</button>
       </div>`;
     $("#c-course-name").oninput = (e) => { course.name = e.target.value; course.updatedAt = St.now(); saveSoon(); };
     $("#c-course-name").onchange = () => { if (!course.name.trim()) course.name = "Untitled course"; St.save(); viewClasses(cls.id); };
+    $("#c-year").onchange = (e) => { course.year = e.target.value; course.updatedAt = St.now(); St.save(); viewClasses(cls.id); };
     if ($("#c-name")) {
       $("#c-name").oninput = (e) => { cls.name = e.target.value; cls.updatedAt = St.now(); saveSoon(); };
       $("#c-name").onchange = () => { cls.name = cls.name.trim(); St.save(); viewClasses(cls.id); };
@@ -1919,11 +1959,11 @@
     $("#c-add-sec").onclick = () => {
       // A course's only section has no name yet: name it first.
       if (secs.length === 1 && !secs[0].name) {
-        const cur = prompt(`First, a name for the section you already have (its ${students.length} student${students.length === 1 ? "" : "s"}), e.g. “Period 3”`);
+        const cur = prompt(`First, a name for the section you already have (its ${students.length} student${students.length === 1 ? "" : "s"}), e.g. “D Block”`);
         if (!cur || !cur.trim()) return;
         secs[0].name = cur.trim(); secs[0].updatedAt = St.now();
       }
-      const name = prompt(`Name of the new section of ${course.name} (e.g. “Period 5”)`);
+      const name = prompt(`Name of the new section of ${course.name} (e.g. “E Block”)`);
       if (!name || !name.trim()) { St.save(); viewClasses(cls.id); return; }
       const s = St.addSection(course, name.trim());
       track("section-created");
@@ -1935,8 +1975,8 @@
       if (!to) return;
       const nTests = St.db.tests.filter((t) => St.testCourse(t) === course).length;
       const msg = multi
-        ? `Move ${St.sectionLabel(cls)} to ${to.name}? It becomes a section of ${to.name} and takes ${to.name}'s tests instead of ${course.name}'s. Scanned results are kept.`
-        : `Move ${course.name}'s roster into ${to.name} as a section? ${course.name} has no other sections, so it's merged into ${to.name}${nTests ? `, and its ${nTests} test${nTests === 1 ? "" : "s"} move too` : ""}.`;
+        ? `Move ${St.sectionLabel(cls)} to ${St.courseTitle(to)}? It becomes a section of ${to.name} and takes ${to.name}'s tests instead of ${course.name}'s. Scanned results are kept.`
+        : `Move ${course.name}'s roster into ${St.courseTitle(to)} as a section? ${course.name} has no other sections, so it's merged into ${to.name}${nTests ? `, and its ${nTests} test${nTests === 1 ? "" : "s"} move too` : ""}.`;
       if (!confirm(msg)) { mv.value = ""; return; }
       if (!multi && !cls.name) cls.name = course.name; // keep a name for the merged-in section
       St.moveSection(cls, to);

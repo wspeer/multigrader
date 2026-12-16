@@ -78,11 +78,58 @@
     if (m) return { course: m[1].trim(), section: m[2].trim() };
     return { course: n || "New course", section: "" };
   }
-  function findOrAddCourse(name) {
+  function findOrAddCourse(name, year) {
     const key = name.trim().toLowerCase();
-    let c = db.courses.find((x) => x.name.trim().toLowerCase() === key);
-    if (!c) { c = { id: uid(), name: name.trim(), updatedAt: now() }; db.courses.push(c); }
+    year = year || "";
+    let c = db.courses.find((x) => x.name.trim().toLowerCase() === key && (x.year || "") === year);
+    if (!c) { c = { id: uid(), name: name.trim(), year, updatedAt: now() }; db.courses.push(c); }
     return c;
+  }
+
+  /* School years, stored as "2026–2027" (shown as "2026–27"). A new school
+   * year starts in July. */
+  function schoolYearNow(d) {
+    d = d || new Date();
+    const y = d.getMonth() >= 6 ? d.getFullYear() : d.getFullYear() - 1;
+    return `${y}–${y + 1}`;
+  }
+  function shortYear(year) {
+    const m = /^(\d{4})–(\d{4})$/.exec(year || "");
+    return m ? `${m[1]}–${m[2].slice(2)}` : year || "";
+  }
+  /* A school year typed into a name: "AB Calculus 2026-27", "AB Calculus
+   * (2026–2027)", "SY 2026-27 Geometry" → { name: "AB Calculus", year: "2026–2027" }. */
+  const YR = String.raw`\(?\s*(?:SY\s*)?(?<!\d)(20\d\d)\s*[-–—/]\s*((?:20)?\d\d)(?!\d)\s*\)?`;
+  const YR_END = new RegExp(String.raw`^(.*?)[\s,:;·|–—-]*` + YR + "$", "i");
+  const YR_START = new RegExp("^" + YR + String.raw`[\s,:;·|–—-]*(.*)$`, "i");
+  function splitYear(text) {
+    const n = String(text || "").trim();
+    let m = YR_END.exec(n), name, a, b;
+    if (m) [, name, a, b] = m;
+    else if ((m = YR_START.exec(n))) [, a, b, name] = m;
+    if (!m) return { name: n, year: "" };
+    const y1 = +a;
+    const ok = b.length === 2 ? +b === (y1 + 1) % 100 : +b === y1 + 1;
+    if (!ok) return { name: n, year: "" };
+    return { name: name.trim(), year: `${y1}–${y1 + 1}` };
+  }
+  /* "AB Calculus (2026–27)", for plain text such as a dropdown. */
+  function courseTitle(c) {
+    if (!c) return "";
+    return c.year ? `${c.name} (${shortYear(c.year)})` : c.name;
+  }
+  /* Courses, the latest school year first (no year last), otherwise as added. */
+  function sortedCourses() {
+    return db.courses.map((c, i) => [c, i])
+      .sort((a, b) => (b[0].year || "").localeCompare(a[0].year || "") || a[1] - b[1])
+      .map((x) => x[0]);
+  }
+  /* School years to offer: last, this and next year, and any in use. */
+  function yearOptions() {
+    const cur = +schoolYearNow().slice(0, 4);
+    const ys = new Set([cur + 1, cur, cur - 1].map((y) => `${y}–${y + 1}`));
+    for (const c of db.courses) if (c.year) ys.add(c.year);
+    return [...ys].sort().reverse();
   }
 
   /* The sections taking a test: its course's, less any left out. (A test
@@ -116,9 +163,26 @@
     let changed = false;
     for (const cls of db.classes) {
       if (cls.courseId && getCourse(cls.courseId)) continue;
-      const { course, section } = splitClassName(cls.name);
-      cls.courseId = findOrAddCourse(course).id;
+      const sy = splitYear(cls.name);
+      const { course, section } = splitClassName(sy.name || cls.name);
+      cls.courseId = findOrAddCourse(course, sy.year).id;
       cls.name = section;
+      changed = true;
+    }
+    // Courses from before school years: take one from the name, if it has one
+    // ("AB Calculus 2026-27"), or from a section's name ("Period 1 (2026-27)").
+    for (const c of db.courses) {
+      if (c.year !== undefined) continue;
+      const sy = splitYear(c.name);
+      if (sy.name) c.name = sy.name;
+      c.year = sy.year;
+      for (const s of db.classes) {
+        if (s.courseId !== c.id || !s.name) continue;
+        const ss = splitYear(s.name);
+        if (!ss.year) continue;
+        s.name = ss.name;
+        if (!c.year) c.year = ss.year;
+      }
       changed = true;
     }
     for (const t of db.tests) {
@@ -162,8 +226,12 @@
   }
 
   /* A new course with one (unnamed) section; returns the course. */
-  function addCourse(name) {
-    const c = { id: uid(), name: (name || "").trim() || "New course", updatedAt: now() };
+  function addCourse(name, year) {
+    // A year typed into the name ("AB Calculus 2026-27") becomes the course's year.
+    const sy = splitYear(name);
+    if (sy.year && sy.name) { name = sy.name; if (year === undefined) year = sy.year; }
+    if (year === undefined) year = schoolYearNow();
+    const c = { id: uid(), name: (name || "").trim() || "New course", year: year || "", updatedAt: now() };
     db.courses.push(c);
     db.classes.push({ id: uid(), courseId: c.id, name: "", students: [], updatedAt: now() });
     save();
@@ -502,6 +570,14 @@
     deleteImage(scan.id);
     save();
   }
+  /* Every scanned sheet of a test (the test, its key and printed sheets stay). */
+  function deleteScansFor(t) {
+    const ids = scansFor(t).map((s) => s.id);
+    db.scans = db.scans.filter((s) => s.testId !== t.id);
+    ids.forEach(deleteImage);
+    save();
+    return ids.length;
+  }
 
   /* ---------------- images (IndexedDB) ---------------- */
 
@@ -649,7 +725,8 @@
   // The data as it was is kept once, under its own key, just in case.
   try {
     if (normalize()) {
-      const BEFORE = KEY + ".before-courses";
+      // (Data already converted to courses gets a copy from before school years.)
+      const BEFORE = KEY + (localStorage.getItem(KEY + ".before-courses") ? ".before-school-years" : ".before-courses");
       try { if (loadedRaw && !localStorage.getItem(BEFORE)) localStorage.setItem(BEFORE, loadedRaw); } catch (e) { /* storage full: convert anyway */ }
       localStorage.setItem(KEY, JSON.stringify(db));
     }
@@ -659,13 +736,13 @@
     get db() { return db; },
     save, uid, now, today, onChange: (f) => listeners.push(f),
     getClass, studentName, sortedStudents, findStudent, parseRoster, addClass,
-    getCourse, sectionsOf, courseOf, sectionLabel, sectionName, splitClassName, testSections, testCourse, setTestCourse,
+    getCourse, sectionsOf, schoolYearNow, shortYear, splitYear, courseTitle, sortedCourses, yearOptions, courseOf, sectionLabel, sectionName, splitClassName, testSections, testCourse, setTestCourse,
     addCourse, addSection, deleteSection, deleteCourse, moveSection, normalize,
     getTest, testByCode, addTest, duplicateTest, deleteTest, flatKey, questionPoints,
     keyInfo, makeKey, keyCorrect, keyText, sectionOrder, setSectionOrder, versionMap, versionKey,
     gradeAs, scanVersion, shownFlag, flagCount,
     isPrinted, resetFormat, sheetFor, newBlankSheet, sheetInfo,
-    scansFor, effectiveResponse, grade, saveScan, deleteScan,
+    scansFor, effectiveResponse, grade, saveScan, deleteScan, deleteScansFor,
     putImage, getImage, deleteImage, exportJSON, importJSON, exportBackup, importBackup, imageStats, eraseAll,
   };
 })(window);

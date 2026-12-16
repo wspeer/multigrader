@@ -20,6 +20,9 @@ function serve() {
     }).listen(0, () => res(srv));
   });
 }
+// This school year, as the app works it out (a new one starts in July).
+function St_yearNow() { const d = new Date(); const y = d.getMonth() >= 6 ? d.getFullYear() : d.getFullYear() - 1; return `${y}–${y + 1}`; }
+const PHYS = `Physics (${St_yearNow().slice(0, 5)}${St_yearNow().slice(7)})`; // "Physics (2026–27)"
 function assert(cond, msg) { if (!cond) throw new Error("ASSERT: " + msg); console.log("  ok  " + msg); }
 
 // Saved data from before courses: classes, and tests listing classes.
@@ -50,7 +53,7 @@ const OLD = {
   page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()); });
   const dialogs = [];
   page.on("dialog", (d) => { const v = dialogs.length ? dialogs.shift() : undefined; d.accept(typeof v === "string" ? v : undefined); });
-  const navText = () => page.$$eval(".class-list > *", (els) => els.map((e) => (e.classList.contains("course-head") ? "#" : e.classList.contains("section-link") ? "  " : "") + e.childNodes[0].textContent.trim()).join(" / "));
+  const navText = () => page.$$eval(".class-list > *", (els) => els.map((e) => (e.classList.contains("course-head") ? "#" : e.classList.contains("section-link") ? "  " : "") + (() => { const x = e.cloneNode(true); x.querySelectorAll(".yr, .muted").forEach((y) => y.remove()); return x.textContent.trim(); })()).join(" / "));
   const groups = () => page.$$eval(".test-group", (gs) => gs.map((g) => g.querySelector(".test-group-h").textContent.replace(/\s+/g, " ").trim() + ": " + [...g.querySelectorAll(".tc-title")].map((a) => a.textContent).join(", ")).join(" | "));
 
   // ---- saved data from before courses is converted ----
@@ -78,9 +81,14 @@ const OLD = {
 
   // ---- a new course, then sections ----
   await page.goto(base + "/#/courses");
-  dialogs.push("Physics");
   await page.click("#c-new");
-  await page.waitForSelector("#c-course-name");
+  assert(await page.isVisible("#c-new-form") && (await page.inputValue("#nc-year")) === St_yearNow(), "new course form, this school year chosen");
+  await page.fill("#nc-name", "Physics");
+  await page.click("#nc-create");
+  await page.waitForFunction(() => document.querySelector("#c-course-name") && document.querySelector("#c-course-name").value === "Physics");
+  assert((await page.inputValue("#c-year")) === St_yearNow() && (await page.textContent(".class-list .active .yr")) === St_yearNow().slice(0, 5) + St_yearNow().slice(7), "new course has this school year, shown small after its name: " + (await page.textContent(".class-list .active")).replace(/\s+/g, " "));
+  assert((await navText()).startsWith("Physics / "), "this year's courses listed first (the converted ones have no school year)");
+  assert(await page.evaluate(() => { const bar = document.querySelector(".section-bar"), mv = document.querySelector("#c-move"), h = document.querySelector("#class-editor h2"); return !!(bar.compareDocumentPosition(mv) & 4) && !!(mv.compareDocumentPosition(h) & 4) && !mv.closest(".danger-zone"); }), "“Move … to” sits between + Add section and the Roster");
   assert((await page.inputValue("#c-course-name")) === "Physics" && !(await page.$("#c-name")) && /One section/.test(await page.textContent(".section-bar")), "new course: one (unnamed) section, no section name to fill in");
   await page.fill("#c-paste", "Garcia, Maria\nChen, David");
   await page.waitForSelector("#imp-add:not([disabled])");
@@ -89,7 +97,7 @@ const OLD = {
   dialogs.push("Period 2", "Period 4");
   await page.click("#c-add-sec");
   await page.waitForSelector("#c-name");
-  assert((await navText()).endsWith("#Physics /   Period 2 /   Period 4") && (await page.inputValue("#c-name")) === "Period 4", "+ Add section: names the current section (Period 2), then adds Period 4: " + (await navText()));
+  assert((await navText()).startsWith("#Physics /   Period 2 /   Period 4 / ") && (await page.inputValue("#c-name")) === "Period 4", "+ Add section: names the current section (Period 2), then adds Period 4: " + (await navText()));
   assert(/2 sections: Period 2, Period 4/.test(await page.textContent(".section-bar")), "the course lists its sections");
   await page.fill("#c-paste", "Okafor, Sam");
   await page.waitForSelector("#imp-add:not([disabled])");
@@ -104,7 +112,7 @@ const OLD = {
   await page.waitForSelector("#t-course");
   const tid = await page.evaluate(() => MGStore.db.tests[0].id);
   assert((await page.inputValue("#t-course")) === "", "with several courses, a new test starts with no course");
-  await page.selectOption("#t-course", { label: "Physics" });
+  await page.selectOption("#t-course", { label: PHYS });
   await page.waitForSelector("[data-sec]");
   assert((await page.$$eval("[data-sec]", (x) => x.map((c) => c.checked).join())) === "true,true", "choosing Physics: both sections ticked");
   await page.uncheck(`[data-sec='${ids.secs[1].id}']`);
@@ -151,14 +159,14 @@ const OLD = {
   dialogs.push(true);
   await page.selectOption("#c-move", { label: "AB Calculus" });
   await page.waitForFunction(() => /AB Calculus/.test(document.querySelector("#c-course-name").value));
-  assert((await navText()).startsWith("#AB Calculus /   Period 1 /   Period 3 /   Period 4"), "Period 4 moved to AB Calculus: " + (await navText()));
+  assert((await navText()).includes("#AB Calculus /   Period 1 /   Period 3 /   Period 4"), "Period 4 moved to AB Calculus: " + (await navText()));
   const mv = await page.evaluate(() => MGStore.db.classes.find((c) => c.id && c.name === "Period 4").students.length);
   assert(mv === 1, "with its roster");
   const mvId = await page.evaluate(() => MGStore.sectionsOf(MGStore.db.courses.find((c) => c.name === "Multivariable"))[0].id);
   await page.goto(base + `/#/courses/${mvId}`);
   await page.waitForSelector("#c-move");
   dialogs.push(true);
-  await page.selectOption("#c-move", { label: "Physics" });
+  await page.selectOption("#c-move", { label: PHYS });
   await page.waitForFunction(() => !MGStore.db.courses.some((c) => c.name === "Multivariable"));
   const merged = await page.evaluate(() => { const t = MGStore.db.tests.find((x) => x.title === "Vectors Quiz"); return { course: MGStore.testCourse(t).name, secs: MGStore.testSections(t).map(MGStore.sectionName).join(",") }; });
   assert(merged.course === "Physics" && /Multivariable/.test(merged.secs), "Multivariable merged into Physics as a section; its test moved too: " + JSON.stringify(merged));
@@ -179,6 +187,39 @@ const OLD = {
   const orphan = await page.evaluate(() => { const t = MGStore.db.tests.find((x) => x.title === "Vectors Quiz"); return !!t && !MGStore.testCourse(t); });
   assert(orphan, "Delete course: its tests stay, not assigned to a course");
 
+  // ---- school years ----
+  // A year typed into the new course's name becomes its school year.
+  await page.goto(base + "/#/courses");
+  await page.click("#c-new");
+  await page.fill("#nc-name", "Chemistry 2025-26");
+  await page.press("#nc-name", "Enter");
+  await page.waitForFunction(() => document.querySelector("#c-course-name") && document.querySelector("#c-course-name").value === "Chemistry");
+  assert((await page.inputValue("#c-year")) === "2025–2026", "“Chemistry 2025-26” → Chemistry, school year 2025–2026");
+  // Choosing another year in the form.
+  await page.click("#c-new");
+  await page.fill("#nc-name", "Statistics");
+  await page.selectOption("#nc-year", "");
+  await page.click("#nc-create");
+  await page.waitForFunction(() => document.querySelector("#c-course-name") && document.querySelector("#c-course-name").value === "Statistics");
+  assert((await page.inputValue("#c-year")) === "" && !(await page.$(".class-list .active .yr")), "No school year: none shown");
+  await page.selectOption("#c-year", "2025–2026");
+  await page.waitForSelector(".class-list .active .yr");
+  assert((await page.evaluate(() => MGStore.db.courses.find((c) => c.name === "Statistics").year)) === "2025–2026", "changing the school year in the course editor");
+  const navOrder = (await navText()).split(" / ").filter((x) => !x.startsWith("  ")).map((x) => x.replace("#", ""));
+  assert(navOrder.indexOf("Chemistry") < navOrder.indexOf("AB Calculus") && navOrder.indexOf("Chemistry") > -1, "older years after newer, courses with no year last: " + navOrder.join(", "));
+  const chem = await page.evaluate(() => MGStore.db.courses.find((c) => c.name === "Chemistry").id);
+  await page.evaluate((cid) => { const t = MGStore.db.tests.find((x) => x.title === "Unit 1 Test"); MGStore.setTestCourse(t, cid); MGStore.save(); }, chem);
+  await page.goto(base + "/#/tests");
+  await page.waitForSelector(".test-group .yr");
+  assert(/Chemistry 2025–26/.test(await groups()), "Tests page: the year after the course name: " + (await groups()));
+  const t1b = await page.evaluate(() => MGStore.db.tests.find((x) => x.title === "Unit 1 Test").id);
+  await page.goto(base + `/#/test/${t1b}/build`);
+  await page.waitForSelector("#t-course");
+  assert((await page.$eval("#t-course", (s) => s.selectedOptions[0].textContent)) === "Chemistry (2025–26)", "Build: “Chemistry (2025–26)” in the course list");
+  await page.goto(base + `/#/test/${t1b}/print`);
+  await page.waitForSelector("#preview svg");
+  assert(!/2025/.test(await page.textContent("#preview")), "no school year on the printed sheets");
+
   // ---- an old backup is converted on import ----
   const counts = await page.evaluate((old) => {
     MGStore.eraseAll();
@@ -186,6 +227,34 @@ const OLD = {
   }, OLD);
   const after = await page.evaluate(() => MGStore.db.courses.map((c) => `${c.name}[${MGStore.sectionsOf(c).map((s) => s.name || "-").join(",")}]`).join(" "));
   assert(counts.tests === 4 && after === "AB Calculus[Period 1,Period 3] Multivariable[-]", "old backup imported as courses: " + after);
+
+  // ---- courses saved before school years: the year comes out of the name ----
+  const ctx2 = await browser.newContext();
+  const COURSES = {
+    v: 1,
+    courses: [{ id: "k1", name: "AB Calculus 2026-27" }, { id: "k2", name: "Geometry" }, { id: "k3", name: "(2025-2026) Precalculus" }],
+    classes: [
+      { id: "x1", courseId: "k1", name: "D Block", students: [] }, { id: "x2", courseId: "k1", name: "E Block", students: [] },
+      { id: "x3", courseId: "k2", name: "Block E (2025-26)", students: [] }, { id: "x4", courseId: "k3", name: "", students: [] },
+    ],
+    tests: [], scans: [],
+  };
+  await ctx2.addInitScript((d) => {
+    if (!sessionStorage.getItem("seeded")) {
+      localStorage.setItem("multigrader.db.v1", JSON.stringify(d));
+      localStorage.setItem("multigrader.db.v1.before-courses", "{}");
+      sessionStorage.setItem("seeded", "1");
+    }
+  }, COURSES);
+  const p2 = await ctx2.newPage();
+  p2.on("pageerror", (e) => errors.push(e.message));
+  await p2.goto(base + "/#/courses");
+  await p2.waitForSelector(".class-list");
+  const yrs = await p2.evaluate(() => MGStore.db.courses.map((c) => `${c.name}|${c.year}|${MGStore.sectionsOf(c).map((s) => s.name).join(",")}`).join("; "));
+  assert(yrs === "AB Calculus|2026–2027|D Block,E Block; Geometry|2025–2026|Block E; Precalculus|2025–2026|", "school years taken out of course and section names: " + yrs);
+  assert(await p2.evaluate((d) => localStorage.getItem("multigrader.db.v1.before-school-years") === JSON.stringify(d) && localStorage.getItem("multigrader.db.v1.before-courses") === "{}", COURSES), "the data as it was is kept (the earlier copy left alone)");
+  assert((await p2.$eval(".class-list .course-head", (e) => e.textContent.replace(/\s+/g, " ").trim())) === "AB Calculus 2026–27", "shown as AB Calculus 2026–27");
+  await ctx2.close();
 
   assert(errors.length === 0, "no page errors" + (errors.length ? ": " + errors.join(" | ") : ""));
   await browser.close();

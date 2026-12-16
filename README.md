@@ -8,9 +8,15 @@ stored in your browser on your device.
 
 ## How it works
 
-1. **Courses.** Create a course (e.g. *AB Calculus*) and add its roster. A
-   course taught to several groups can have **sections** (*Period 1*,
-   *Period 3*, *Block A*: any names), each with its own roster: **+ Add
+1. **Courses.** Create a course (e.g. *AB Calculus*) and add its roster. Each
+   course has a **school year** (this one, 2026–2027, unless you choose
+   another or none), shown small and grey after its name on the Courses page,
+   Tests page and course lists; courses are listed newest year first. A year
+   typed into a name ("AB Calculus 2026-27", "(2025–2026)", "SY 2026-27") is
+   taken out of the name and used as the year, including in names saved
+   before school years existed. It isn't printed on the sheets. A
+   course taught to several groups can have **sections** (*D Block*,
+   *E Block*, *Period 3*: any names), each with its own roster: **+ Add
    section** on the course. A section can be renamed, moved to another
    course (moving a one-section course's roster into another course merges
    the two, tests included) or deleted. You can paste a
@@ -104,6 +110,9 @@ stored in your browser on your device.
      ready to paste into a spreadsheet column beside the same roster. It
      copies only the section shown.
    - Export results as CSV.
+   - **Delete all scans** (at the bottom of the page) removes every scanned
+     sheet of the test, after asking, e.g. after a practice run. The test,
+     its key and the printed sheets stay, so the sheets can be scanned again.
    - **Hide individual scores**, for showing the page to the class (on a
      board or projector): hides the student list, every individual score,
      and the high and low, and stops responses from listing who chose them.
@@ -356,7 +365,7 @@ Run the tests (needs Node and Playwright):
 node tests/run-scanner-tests.js   # 21 synthetic photos: tilt, rotation, curl, shadow, blur, blurry webcam…
 node tests/run-stress-tests.js    # 60 random sheets × marking styles × photo conditions; no unflagged misreads
 node tests/e2e.js                 # course → test → print → fill + photograph → scan → results
-node tests/e2e-courses.js         # courses and sections; old classes converted; archive
+node tests/e2e-courses.js         # courses, sections, school years; old classes converted; archive
 node tests/e2e-versions.js        # versions, either / all-required keys, missing version bubble
 node tests/latex-test.js          # finding and reordering questions in .tex files
 node tests/e2e-latex.js           # upload .tex → key from \CorrectChoice → shuffle → download

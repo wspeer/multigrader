@@ -34,8 +34,9 @@ function assert(cond, msg) { if (!cond) throw new Error("ASSERT: " + msg); conso
 
   // class
   await page.goto(base + "/#/classes");
-  page.once("dialog", (d) => d.accept("Geometry"));
   await page.click("#c-new");
+  await page.fill("#nc-name", "Geometry");
+  await page.click("#nc-create");
   await page.waitForSelector("#c-paste");
   await page.fill("#c-paste", "Adams, Ann\nBrown, Ben\nCruz, Cara\nDiaz, Dev");
   await page.waitForSelector("#imp-add:not([disabled])");
