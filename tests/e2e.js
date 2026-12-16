@@ -365,7 +365,7 @@ function assert(cond, msg) { if (!cond) { throw new Error("ASSERT: " + msg); } c
   });
   await page.reload();
   await page.waitForSelector("[data-rcls]");
-  assert((await page.$$eval("[data-rcls]", (b) => b.map((x) => x.textContent))).join("|") === "All classes|Algebra II – Period 3|Period 5", "class buttons: All classes, plus each class a scanned student is in");
+  assert((await page.$$eval("[data-rcls]", (b) => b.map((x) => x.textContent))).join("|") === "All sections|Algebra II – Period 3|Period 5", "section buttons: All sections, plus each section a scanned student is in");
   await page.click("[data-rcls]:has-text('Period 5')");
   await page.waitForSelector("[data-rcls][aria-pressed='true']:has-text('Period 5')");
   if (SHOTS) await page.screenshot({ path: path.join(SHOTS, "results-class.png") });
@@ -379,19 +379,18 @@ function assert(cond, msg) { if (!cond) { throw new Error("ASSERT: " + msg); } c
   await page.click("[data-rcls='']");
   await page.waitForSelector("[data-rcls=''][aria-pressed='true']");
   await page.evaluate(() => {
-    const p3 = MGStore.db.classes[0], p5 = MGStore.db.classes.find((c) => c.name === "Period 5");
+    const p3 = MGStore.db.classes[0], p5 = MGStore.sectionsOf(MGStore.db.courses.find((c) => c.name === "Period 5"))[0];
     p3.students.push(...p5.students.splice(0));
-    MGStore.deleteClass ? MGStore.deleteClass(p5.id) : (MGStore.db.classes = MGStore.db.classes.filter((c) => c !== p5));
-    MGStore.save();
+    MGStore.deleteCourse(MGStore.courseOf(p5));
   });
   assert(!!(await page.$(".th-score #r-copy")), "Copy scores is the small button beside the Score header");
 
   // ---- Tests page: grouped by class, tests without a class first ----
-  const extraId = await page.evaluate(() => { const t = MGStore.addTest(); t.title = "Draft quiz"; t.classIds = []; MGStore.save(); return t.id; });
+  const extraId = await page.evaluate(() => { const t = MGStore.addTest(); t.title = "Draft quiz"; MGStore.setTestCourse(t, null); MGStore.save(); return t.id; });
   await page.goto(base + "/#/tests");
   await page.waitForSelector(".test-group-h");
   const groupsShown = await page.$$eval(".test-group", (gs) => gs.map((g) => g.querySelector(".test-group-h").textContent.replace(/\s+/g, " ").trim() + ": " + [...g.querySelectorAll(".tc-title")].map((a) => a.textContent).join(", ")));
-  assert(groupsShown.join(" | ") === "Not assigned to a class 1 test: Draft quiz | Algebra II – Period 3 1 test: Unit 4 Test: Quadratics", "Tests page grouped by class, unassigned first: " + groupsShown.join(" | "));
+  assert(groupsShown.join(" | ") === "Not assigned to a course 1 test: Draft quiz | Algebra II – Period 3 1 test: Unit 4 Test: Quadratics", "Tests page grouped by course, unassigned first: " + groupsShown.join(" | "));
   await page.evaluate((id) => { MGStore.deleteTest(MGStore.getTest(id)); }, extraId);
   await page.goto(base + `/#/test/${testId}/results`);
   await page.waitForSelector(".items tbody tr");

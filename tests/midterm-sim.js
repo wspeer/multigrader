@@ -1,4 +1,4 @@
-// Midterm dress rehearsal, through the app: 50 students in 3 classes, a
+// Midterm dress rehearsal, through the app: 50 students in 3 sections of a course, a
 // 50-question test (T/F, A/S/N, A–E, a few worth 2 points, an "either" and an
 // "all required" answer) with 4 shuffled versions. Prints all named sheets,
 // photographs 50 filled-in sheets (phone and webcam, tilted, upside down,
@@ -52,11 +52,16 @@ const pick = (a) => a[Math.floor(R() * a.length)];
     let s = seed;
     const R = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
     const St = MGStore, L = MGLayout;
-    const classes = ["Period 1", "Period 3", "Period 6"].map((n) => St.addClass(n));
+    // One course, three sections.
+    const course = St.addCourse("Precalculus");
+    St.sectionsOf(course)[0].name = "Period 1";
+    St.addSection(course, "Period 3");
+    St.addSection(course, "Period 6");
+    const classes = St.sectionsOf(course);
     roster.forEach((p, i) => classes[i % 3].students.push({ id: St.uid(), first: p.first, last: p.last }));
     const t = St.addTest();
     t.title = "Precalculus Midterm";
-    t.classIds = classes.map((c) => c.id);
+    St.setTestCourse(t, course.id);
     t.versionCount = 4;
     const sec = (count, type, points) => ({ id: St.uid(), count, type, points, key: [] });
     t.sections = [sec(10, "TF", 1), sec(5, "ASN", 1), sec(30, "AE", 1), sec(5, "AE", 2)];
@@ -83,7 +88,7 @@ const pick = (a) => a[Math.floor(R() * a.length)];
     return { testId: t.id, test: t, sheets, keys, choices: L.questionChoices(t), perm: Object.fromEntries(["A", "B", "C", "D"].map((v) => [v, St.versionMap(t, v)])), points: St.questionPoints(t) };
   }, [roster, SEED]);
   const nq = setup.choices.length;
-  assert(setup.sheets.length === N && nq === 50, `${N} students in 3 classes; a ${nq}-question test with 4 versions`);
+  assert(setup.sheets.length === N && nq === 50, `${N} students in 3 sections; a ${nq}-question test with 4 versions`);
 
   // ---- print: all named sheets in one PDF ----
   await page.goto(base + `/#/test/${setup.testId}/print`);

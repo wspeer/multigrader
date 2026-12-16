@@ -1,6 +1,10 @@
 /* MultiGrader — data storage.
  *
- * Classes, tests and scan results live in localStorage as one JSON document.
+ * Courses (each with one or more sections, a section being a class roster),
+ * tests and scan results live in localStorage as one JSON document.
+ * In the data a section is stored in `classes` (its course in `courseId`;
+ * its name may be blank when the course has just one section), since a
+ * test's `sections` are the parts of its question format.
  * Straightened sheet images (for reviewing a scan) live in IndexedDB, since
  * they are too big for localStorage. Nothing ever leaves this browser except
  * through an explicit Export.
@@ -11,12 +15,13 @@
   const KEY = "multigrader.db.v1";
 
   function empty() {
-    return { v: 1, classes: [], tests: [], scans: [] };
+    return { v: 1, courses: [], classes: [], tests: [], scans: [] };
   }
 
   let db = empty();
+  let loadedRaw = null;
   try {
-    const raw = localStorage.getItem(KEY);
+    const raw = (loadedRaw = localStorage.getItem(KEY));
     if (raw) db = Object.assign(empty(), JSON.parse(raw));
   } catch (e) {
     console.warn("Could not load saved data", e);
@@ -36,9 +41,105 @@
   const now = () => new Date().toISOString();
   const today = () => new Date().toISOString().slice(0, 10);
 
-  /* ---------------- classes & students ---------------- */
+  /* ---------------- courses, sections & students ---------------- */
 
   function getClass(id) { return db.classes.find((c) => c.id === id); }
+  function getCourse(id) { return id ? db.courses.find((c) => c.id === id) : null; }
+  const natural = (a, b) => (a.name || "").localeCompare(b.name || "", undefined, { numeric: true, sensitivity: "base" });
+  /* A course's sections, in name order (Period 2 before Period 10). */
+  function sectionsOf(course) {
+    return course ? db.classes.filter((c) => c.courseId === course.id).sort(natural) : [];
+  }
+  function courseOf(cls) { return cls ? getCourse(cls.courseId) : null; }
+  /* "AB Calculus · Period 3", or just "AB Calculus" for an unnamed section. */
+  function sectionLabel(cls) {
+    if (!cls) return "";
+    const c = courseOf(cls);
+    if (!c) return cls.name || "";
+    return cls.name ? `${c.name} · ${cls.name}` : c.name;
+  }
+  /* The section's own name ("Period 3"), or the course's if it has none. */
+  function sectionName(cls) {
+    if (!cls) return "";
+    return cls.name || (courseOf(cls) || {}).name || "";
+  }
+
+  /* Split an old class name into course and section:
+   * "Algebra II – Period 3", "AB Calc: Block A", "Geometry (P5)",
+   * "Biology Period 2" → course + section; anything else is all course. */
+  function splitClassName(name) {
+    const n = String(name || "").trim();
+    const SEC = /^(?:period|per\.?|pd\.?|p|block|blk|section|sec\.?|hour|hr|mod|group|grp)\s*\.?\s*[\w-]+$/i;
+    let m = /^(.+?)\s+[–—-]\s+(.+)$/.exec(n) || /^(.+?)\s*:\s*(.+)$/.exec(n) || /^(.+?)\s*\(([^()]+)\)$/.exec(n);
+    if (m) return { course: m[1].trim(), section: m[2].trim() };
+    m = /^(.+?),\s*(.+)$/.exec(n);
+    if (m && SEC.test(m[2].trim())) return { course: m[1].trim(), section: m[2].trim() };
+    m = /^(.+?)\s+((?:period|per\.?|pd\.?|block|blk|section|sec\.?|hour|hr)\s*\.?\s*[\w-]+)$/i.exec(n);
+    if (m) return { course: m[1].trim(), section: m[2].trim() };
+    return { course: n || "New course", section: "" };
+  }
+  function findOrAddCourse(name) {
+    const key = name.trim().toLowerCase();
+    let c = db.courses.find((x) => x.name.trim().toLowerCase() === key);
+    if (!c) { c = { id: uid(), name: name.trim(), updatedAt: now() }; db.courses.push(c); }
+    return c;
+  }
+
+  /* The sections taking a test: its course's, less any left out. (A test
+   * made before courses existed may still list its classes instead.) */
+  function testSections(t) {
+    const c = getCourse(t.courseId);
+    if (c) {
+      const skip = t.skipSections || [];
+      return sectionsOf(c).filter((s) => !skip.includes(s.id));
+    }
+    return (t.classIds || []).map(getClass).filter(Boolean);
+  }
+  function testCourse(t) {
+    const c = getCourse(t.courseId);
+    if (c) return c;
+    const first = (t.classIds || []).map(getClass).find(Boolean);
+    return first ? courseOf(first) : null;
+  }
+  /* Assign a test to a course (all its sections), or to none. */
+  function setTestCourse(t, courseId) {
+    t.courseId = courseId || null;
+    t.skipSections = [];
+    delete t.classIds;
+    t.updatedAt = now();
+  }
+
+  /* Bring data from before courses (or from an older backup) up to date:
+   * every section belongs to a course, every test to at most one course. */
+  function normalize() {
+    if (!Array.isArray(db.courses)) db.courses = [];
+    let changed = false;
+    for (const cls of db.classes) {
+      if (cls.courseId && getCourse(cls.courseId)) continue;
+      const { course, section } = splitClassName(cls.name);
+      cls.courseId = findOrAddCourse(course).id;
+      cls.name = section;
+      changed = true;
+    }
+    for (const t of db.tests) {
+      if (t.courseId !== undefined && !t.classIds) continue; // already converted
+      const secs = (t.classIds || []).map(getClass).filter(Boolean);
+      // The course most of its classes are in; the test keeps only that one.
+      const tally = new Map();
+      for (const s of secs) tally.set(s.courseId, (tally.get(s.courseId) || 0) + 1);
+      const best = [...tally.entries()].sort((a, b) => b[1] - a[1])[0];
+      const cid = best ? best[0] : null;
+      t.courseId = cid;
+      t.skipSections = cid ? sectionsOf(getCourse(cid)).filter((s) => !secs.includes(s)).map((s) => s.id) : [];
+      delete t.classIds;
+      changed = true;
+    }
+    // A course with no sections left gets an (unnamed) one.
+    for (const c of db.courses) {
+      if (!db.classes.some((s) => s.courseId === c.id)) { db.classes.push({ id: uid(), courseId: c.id, name: "", students: [], updatedAt: now() }); changed = true; }
+    }
+    return changed;
+  }
 
   function studentName(s) { return s ? `${s.first} ${s.last}`.trim() : ""; }
   function sortName(s) { return `${s.last} ${s.first}`.toLowerCase(); }
@@ -60,11 +161,63 @@
     return root.MGRoster.parse(text);
   }
 
-  function addClass(name) {
-    const c = { id: uid(), name: name || "New class", students: [], updatedAt: now() };
-    db.classes.push(c);
+  /* A new course with one (unnamed) section; returns the course. */
+  function addCourse(name) {
+    const c = { id: uid(), name: (name || "").trim() || "New course", updatedAt: now() };
+    db.courses.push(c);
+    db.classes.push({ id: uid(), courseId: c.id, name: "", students: [], updatedAt: now() });
     save();
     return c;
+  }
+  /* A new section of a course; returns the section. */
+  function addSection(course, name) {
+    const s = { id: uid(), courseId: course.id, name: (name || "").trim(), students: [], updatedAt: now() };
+    db.classes.push(s);
+    course.updatedAt = now();
+    save();
+    return s;
+  }
+  /* Older form: a section from a class name ("Algebra II – Period 3"), its
+   * course found or made from the name. Returns the section. */
+  function addClass(name) {
+    const { course, section } = splitClassName(name || "New class");
+    const c = findOrAddCourse(course);
+    const lone = sectionsOf(c);
+    // A brand-new course's placeholder section is used rather than adding another.
+    const blank = lone.length === 1 && !lone[0].name && !lone[0].students.length ? lone[0] : null;
+    const s = blank || { id: uid(), courseId: c.id, name: "", students: [], updatedAt: now() };
+    s.name = section;
+    if (!blank) db.classes.push(s);
+    save();
+    return s;
+  }
+  /* Delete a section; tests keep their scans. The last section of a course
+   * can't be deleted (delete the course instead). */
+  function deleteSection(s) {
+    db.classes = db.classes.filter((x) => x !== s);
+    for (const t of db.tests) if (t.skipSections) t.skipSections = t.skipSections.filter((id) => id !== s.id);
+    save();
+  }
+  /* Delete a course and its sections; its tests become unassigned (scans kept). */
+  function deleteCourse(c) {
+    const ids = new Set(sectionsOf(c).map((s) => s.id));
+    db.classes = db.classes.filter((s) => !ids.has(s.id));
+    db.courses = db.courses.filter((x) => x !== c);
+    for (const t of db.tests) if (t.courseId === c.id) { t.courseId = null; t.skipSections = []; t.updatedAt = now(); }
+    save();
+  }
+  /* Move a section to another course. A course left with no sections is
+   * merged into the other one (its tests move too). */
+  function moveSection(s, toCourse) {
+    const from = courseOf(s);
+    if (!from || from === toCourse) return;
+    s.courseId = toCourse.id;
+    s.updatedAt = now();
+    if (!sectionsOf(from).length) {
+      for (const t of db.tests) if (t.courseId === from.id) { t.courseId = toCourse.id; t.updatedAt = now(); }
+      db.courses = db.courses.filter((x) => x !== from);
+    }
+    save();
   }
 
   /* ---------------- tests ---------------- */
@@ -84,7 +237,8 @@
       code: newTestCode(),
       title: "",
       date: today(),
-      classIds: db.classes.length === 1 ? [db.classes[0].id] : [],
+      courseId: db.courses.length === 1 ? db.courses[0].id : null,
+      skipSections: [],
       sections: [{ id: uid(), count: 10, type: "AE", points: 1, key: [] }],
       sheets: [],
       nextSheet: 1,
@@ -422,7 +576,11 @@
   function importJSON(text) {
     const inc = JSON.parse(text);
     if (!inc || !Array.isArray(inc.tests) || !Array.isArray(inc.classes)) throw new Error("This doesn't look like a MultiGrader backup.");
-    const counts = { classes: 0, tests: 0, scans: 0 };
+    const counts = { courses: 0, classes: 0, tests: 0, scans: 0 };
+    for (const c of inc.courses || []) {
+      const i = db.courses.findIndex((x) => x.id === c.id);
+      if (i < 0) { db.courses.push(c); counts.courses++; } else if (newer(c, db.courses[i])) { db.courses[i] = c; counts.courses++; }
+    }
     const imageIds = []; // imported scans: their image comes from the backup
     const fillIds = []; // scans kept from this device: use the backup's image only if missing
     const dropImages = []; // local images of scans replaced by a different one
@@ -451,6 +609,7 @@
         db.scans[i] = s; counts.scans++; imageIds.push(s.id);
       } else if (db.scans[i].id === s.id) fillIds.push(s.id);
     }
+    normalize(); // a backup from before courses
     save();
     counts.imageIds = imageIds;
     counts.fillIds = fillIds;
@@ -486,10 +645,22 @@
     idb().then((d) => d.transaction("images", "readwrite").objectStore("images").clear()).catch(() => {});
   }
 
+  // Saved data from before courses: convert it once, when loaded.
+  // The data as it was is kept once, under its own key, just in case.
+  try {
+    if (normalize()) {
+      const BEFORE = KEY + ".before-courses";
+      try { if (loadedRaw && !localStorage.getItem(BEFORE)) localStorage.setItem(BEFORE, loadedRaw); } catch (e) { /* storage full: convert anyway */ }
+      localStorage.setItem(KEY, JSON.stringify(db));
+    }
+  } catch (e) { console.warn("Could not convert classes to courses", e); }
+
   root.MGStore = {
     get db() { return db; },
     save, uid, now, today, onChange: (f) => listeners.push(f),
     getClass, studentName, sortedStudents, findStudent, parseRoster, addClass,
+    getCourse, sectionsOf, courseOf, sectionLabel, sectionName, splitClassName, testSections, testCourse, setTestCourse,
+    addCourse, addSection, deleteSection, deleteCourse, moveSection, normalize,
     getTest, testByCode, addTest, duplicateTest, deleteTest, flatKey, questionPoints,
     keyInfo, makeKey, keyCorrect, keyText, sectionOrder, setSectionOrder, versionMap, versionKey,
     gradeAs, scanVersion, shownFlag, flagCount,

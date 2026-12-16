@@ -36,15 +36,18 @@
   const pct = (x) => (isFinite(x) ? Math.round(x) + "%" : "–");
   const fmtPts = (x) => (Math.round(x * 100) / 100).toString();
 
-  function classNames(t) {
-    return t.classIds.map(St.getClass).filter(Boolean).map((c) => c.name).join(", ");
+  /* The sections taking a test, for its card: "Period 1, Period 3" when the
+   * course has several and only some take it, "all 3 sections" when all do. */
+  function sectionsNote(t) {
+    const c = St.testCourse(t);
+    if (!c) return "";
+    const all = St.sectionsOf(c), secs = St.testSections(t);
+    if (all.length < 2) return "";
+    return secs.length === all.length ? `all ${all.length} sections` : secs.map(St.sectionName).join(", ") || "no sections";
   }
   function testRoster(t) {
     const out = [];
-    for (const cid of t.classIds) {
-      const c = St.getClass(cid);
-      if (c) for (const s of St.sortedStudents(c)) out.push({ student: s, cls: c });
-    }
+    for (const c of St.testSections(t)) for (const s of St.sortedStudents(c)) out.push({ student: s, cls: c });
     return out;
   }
   function presetName(s) {
@@ -148,7 +151,7 @@
     const view = parts[0] || "tests";
     document.body.classList.toggle("phone-mode", view === "phone");
     if (view === "phone") { viewPhone(decodeURIComponent(parts.slice(1).join("/"))); return; }
-    $$(".nav a").forEach((a) => a.classList.toggle("active", a.dataset.nav === (view === "test" ? "tests" : view)));
+    $$(".nav a").forEach((a) => a.classList.toggle("active", a.dataset.nav === (view === "test" ? "tests" : view === "classes" ? "courses" : view)));
     window.scrollTo(0, 0);
     if (view === "test") {
       const t = St.getTest(parts[1]);
@@ -158,37 +161,68 @@
       else if (sub === "scan") viewScan(t);
       else if (sub === "results") viewResults(t);
       else viewBuild(t);
-    } else if (view === "classes") viewClasses(parts[1]);
+    } else if (view === "classes" || view === "courses") viewClasses(parts[1]);
     else if (view === "scan") viewScan();
     else if (view === "data") viewData();
     else viewTests();
   }
   window.addEventListener("hashchange", route);
+  // "Restore" on an archived test's own pages.
+  document.addEventListener("click", (e) => {
+    const b = e.target.closest && e.target.closest("[data-unarchive]");
+    if (!b) return;
+    const t = St.getTest(b.dataset.unarchive);
+    if (!t) return;
+    t.archived = false; t.updatedAt = St.now(); St.save();
+    track("test-restored");
+    const n = b.closest(".archived-note");
+    if (n) n.remove();
+    toast(`Restored “${esc(ttl(t))}” to the Tests page.`);
+  });
 
   /* ================================================================
    * TESTS LIST
    * ================================================================ */
 
+  let showArchived = false;
   function viewTests() {
-    const tests = St.db.tests;
-    const noClasses = St.db.classes.length === 0;
+    const all = St.db.tests;
+    const tests = all.filter((t) => !t.archived);
+    const archived = all.filter((t) => t.archived);
+    const noClasses = St.db.courses.length === 0;
     main.innerHTML = `
       <div class="page-head">
         <h1>Tests</h1>
         <button class="btn primary" id="new-test">+ New test</button>
       </div>
-      ${tests.length === 0 ? `
+      ${all.length === 0 ? `
         <div class="card hero">
           <h2>Grade multiple-choice tests with your webcam</h2>
           <ol class="steps">
-            <li><a href="#/classes">Add a class</a>${noClasses ? "" : " ✓"}</li>
+            <li><a href="#/courses">Add a course</a>${noClasses ? "" : " ✓"}</li>
             <li>Upload and build a test and answer key.</li>
             <li>Print personalized bubble sheets for each student, then scan with webcam.</li>
           </ol>
         </div>` : `
-        ${noClasses ? `<div class="notice">Tip: <a href="#/classes">add a class</a> so you can print sheets with student names.</div>` : ""}
-        ${testGroups(tests)}`}
+        ${noClasses ? `<div class="notice">Tip: <a href="#/courses">add a course</a> so you can print sheets with student names.</div>` : ""}
+        ${tests.length ? testGroups(tests) : `<p class="muted">No tests in use. Archived tests are below.</p>`}
+        ${archived.length ? `<details class="archived-tests" id="archived" ${showArchived ? "open" : ""}>
+          <summary>Archived tests (${archived.length})</summary>
+          <p class="muted small">Hidden from the list above; their results stay, and their sheets still scan.</p>
+          ${testGroups(archived)}
+        </details>` : ""}`}
     `;
+    const ad = $("#archived");
+    if (ad) ad.ontoggle = () => { showArchived = ad.open; };
+    $$("[data-arch]").forEach((b) => (b.onclick = () => {
+      const t = St.getTest(b.dataset.arch);
+      t.archived = !t.archived;
+      t.updatedAt = St.now();
+      St.save();
+      track(t.archived ? "test-archived" : "test-restored");
+      toast(t.archived ? `Archived “${esc(ttl(t))}”. It's under Archived tests at the bottom.` : `Restored “${esc(ttl(t))}”.`);
+      viewTests();
+    }));
     $("#new-test").onclick = () => { const t = St.addTest(); track("test-created"); location.hash = `#/test/${t.id}/build`; };
     $$("[data-dup]").forEach((b) => (b.onclick = async () => {
       const src = St.getTest(b.dataset.dup);
@@ -207,17 +241,16 @@
     }));
   }
 
-  /* Tests grouped by class (a test for two classes is under both), tests not
-   * assigned to a class first. */
+  /* Tests grouped by course, tests not assigned to a course first. */
   function testGroups(tests) {
     const groups = [];
-    const none = tests.filter((t) => !t.classIds.some((id) => St.getClass(id)));
-    if (none.length) groups.push({ name: "Not assigned to a class", tests: none, none: true });
-    for (const c of St.db.classes) {
-      const ts = tests.filter((t) => t.classIds.includes(c.id));
+    const none = tests.filter((t) => !St.testCourse(t));
+    if (none.length) groups.push({ name: "Not assigned to a course", tests: none, none: true });
+    for (const c of St.db.courses) {
+      const ts = tests.filter((t) => St.testCourse(t) === c);
       if (ts.length) groups.push({ name: c.name, tests: ts });
     }
-    // With no classes at all, no headings are needed.
+    // With no courses at all, no headings are needed.
     if (groups.length === 1 && groups[0].none) return `<div class="test-list">${tests.map(testCard).join("")}</div>`;
     return groups.map((g) => `
       <section class="test-group">
@@ -240,7 +273,7 @@
       <div class="card test-card">
         <div class="tc-main">
           <a class="tc-title" href="#/test/${t.id}/build">${esc(ttl(t))}</a>
-          <div class="muted small">${esc(fmtDate(t.date))}${classNames(t) ? " · " + esc(classNames(t)) : ""}</div>
+          <div class="muted small">${esc(fmtDate(t.date))}${sectionsNote(t) ? " · " + esc(sectionsNote(t)) : ""}</div>
           <div class="tc-meta">
             <span class="pill">${nq} question${nq === 1 ? "" : "s"}</span>
             ${keyed < nq ? `<span class="pill warn">key ${keyed}/${nq}</span>` : `<span class="pill good">key ✓</span>`}
@@ -253,6 +286,7 @@
           <a class="btn" href="#/test/${t.id}/print">Print</a>
           <a class="btn" href="#/test/${t.id}/results">Results</a>
           <button class="btn ghost small" data-dup="${t.id}" title="Make a copy (e.g. for another version)">Duplicate</button>
+          <button class="btn ghost small" data-arch="${t.id}" title="${t.archived ? "Back to the main list" : "Hide from the main list (results are kept, and sheets still scan)"}">${t.archived ? "Restore" : "Archive"}</button>
           <button class="btn ghost small danger" data-del="${t.id}">Delete</button>
         </div>
       </div>`;
@@ -263,6 +297,7 @@
       <div class="test-head">
         <a class="back" href="#/tests">← Tests</a>
         <h1 id="th-title">${esc(ttl(t))}</h1>
+        ${t.archived ? `<p class="archived-note small">Archived: hidden from the Tests page. <button type="button" class="btn small" data-unarchive="${t.id}">Restore</button></p>` : ""}
         <nav class="subnav">
           <a href="#/test/${t.id}/build" class="${sub === "build" ? "active" : ""}">1 · Build</a>
           <a href="#/test/${t.id}/print" class="${sub === "print" ? "active" : ""}">2 · Print</a>
@@ -276,8 +311,34 @@
    * BUILD (details, format, answer key, live sheet preview)
    * ================================================================ */
 
+  /* Build → Details: the course taking the test and, for a course with
+   * several sections, which of them (all by default). */
+  function renderCourseField(t) {
+    const el = $("#t-course-field");
+    if (!el) return;
+    const courses = St.db.courses;
+    const course = St.testCourse(t);
+    const secs = course ? St.sectionsOf(course) : [];
+    const taking = new Set(St.testSections(t).map((s) => s.id));
+    el.innerHTML = courses.length ? `
+      <label>Course <select id="t-course"><option value="">— none —</option>${courses.map((c) => `<option value="${c.id}" ${course === c ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select></label>
+      ${secs.length > 1 ? `<div class="label sections-label">Sections taking this test</div><div class="check-row">${secs.map((s) => `
+        <label class="check"><input type="checkbox" data-sec="${s.id}" ${taking.has(s.id) ? "checked" : ""}/> ${esc(St.sectionName(s))} <span class="muted">(${s.students.length})</span></label>`).join("")}</div>` : ""}`
+      : `<div class="label">Course</div><p class="muted">No courses yet. <a href="#/courses">Add a course</a> to print named sheets.</p>`;
+    const sel = $("#t-course");
+    if (sel) sel.onchange = () => { St.setTestCourse(t, sel.value); saveSoon(t); renderCourseField(t); updatePreview(t); };
+    $$("[data-sec]", el).forEach((cb) => (cb.onchange = () => {
+      // Store the course and the sections left out (so a section added later takes it too).
+      const c = St.testCourse(t);
+      t.courseId = c.id;
+      delete t.classIds;
+      t.skipSections = $$("[data-sec]", el).filter((x) => !x.checked).map((x) => x.dataset.sec);
+      saveSoon(t); updatePreview(t);
+    }));
+  }
+
   function viewBuild(t) {
-    const classes = St.db.classes;
+    const courses = St.db.courses;
     main.innerHTML = `
       ${testHeader(t, "build")}
       <div class="build-grid">
@@ -288,12 +349,7 @@
               <label class="grow">Title <input id="t-title" value="${esc(t.title)}" placeholder="Untitled test" /></label>
               <label>Date <input id="t-date" type="date" value="${esc(t.date)}" /></label>
             </div>
-            <div class="field">
-              <div class="label">Classes taking this test</div>
-              ${classes.length ? `<div class="check-row">${classes.map((c) => `
-                <label class="check"><input type="checkbox" data-class="${c.id}" ${t.classIds.includes(c.id) ? "checked" : ""}/> ${esc(c.name)} <span class="muted">(${c.students.length})</span></label>`).join("")}</div>`
-                : `<p class="muted">No classes yet. <a href="#/classes">Add a class</a> to print named sheets.</p>`}
-            </div>
+            <div class="field" id="t-course-field"></div>
           </section>
 
           <section class="card upload-card" id="upload-card"></section>
@@ -325,11 +381,7 @@
 
     $("#t-title").oninput = (e) => { t.title = e.target.value; $("#th-title").textContent = ttl(t); saveSoon(t); updatePreview(t); };
     $("#t-date").onchange = (e) => { t.date = e.target.value; saveSoon(t); updatePreview(t); };
-    $$("[data-class]").forEach((cb) => (cb.onchange = () => {
-      const id = cb.dataset.class;
-      t.classIds = cb.checked ? [...new Set([...t.classIds, id])] : t.classIds.filter((x) => x !== id);
-      saveSoon(t); updatePreview(t);
-    }));
+    renderCourseField(t);
     renderUpload(t);
     renderFormat(t);
     renderKey(t);
@@ -1215,8 +1267,8 @@
     previewTimer = setTimeout(() => {
       const el = $("#preview"), note = $("#preview-note");
       if (!el || !note) return; // left the Build page before the timer fired
-      const cls = t.classIds.map(St.getClass).filter(Boolean)[0];
-      el.innerHTML = L.renderSheetSVG(t, { testCode: t.code, sheetCode: 1, studentName: "Student Name", className: cls ? cls.name : "", date: fmtDate(t.date) });
+      const cls = St.testSections(t)[0];
+      el.innerHTML = L.renderSheetSVG(t, { testCode: t.code, sheetCode: 1, studentName: "Student Name", className: cls ? St.sectionLabel(cls) : "", date: fmtDate(t.date) });
       const lay = L.computeLayout(t);
       $("#preview-note").innerHTML = lay.error ? `<span class="bad-txt">${esc(lay.error)}</span>` : `Preview · Letter size · each student's sheet has their name and a code strip the scanner reads.`;
     }, 120);
@@ -1227,7 +1279,8 @@
    * ================================================================ */
 
   function viewPrint(t) {
-    const classes = t.classIds.map(St.getClass).filter(Boolean);
+    const classes = St.testSections(t);
+    const course = St.testCourse(t);
     const lay = L.computeLayout(t);
     const sel = ui(t).print || (ui(t).print = { classes: classes.map((c) => c.id), student: "", blanks: 0, key: false });
     main.innerHTML = `
@@ -1240,15 +1293,15 @@
             ${classes.length ? `
               <div class="field">
                 <div class="label">Named sheets for</div>
-                <div class="check-row">${classes.map((c) => `<label class="check"><input type="checkbox" data-pc="${c.id}" ${sel.classes.includes(c.id) ? "checked" : ""}/> ${esc(c.name)} <span class="muted">(${c.students.length})</span></label>`).join("")}</div>
+                <div class="check-row">${classes.map((c) => `<label class="check"><input type="checkbox" data-pc="${c.id}" ${sel.classes.includes(c.id) ? "checked" : ""}/> ${esc(St.sectionName(c))} <span class="muted">(${c.students.length})</span></label>`).join("")}</div>
               </div>
               <div class="field">
                 <label>Only one student (e.g. a reprint or make-up)
-                  <select id="p-student"><option value="">— everyone in the classes above —</option>
-                    ${classes.map((c) => `<optgroup label="${esc(c.name)}">${St.sortedStudents(c).map((s) => `<option value="${s.id}" ${sel.student === s.id ? "selected" : ""}>${esc(St.studentName(s))}</option>`).join("")}</optgroup>`).join("")}
+                  <select id="p-student"><option value="">— everyone in the ${classes.length > 1 ? "sections" : "course"} above —</option>
+                    ${classes.map((c) => `<optgroup label="${esc(St.sectionName(c))}">${St.sortedStudents(c).map((s) => `<option value="${s.id}" ${sel.student === s.id ? "selected" : ""}>${esc(St.studentName(s))}</option>`).join("")}</optgroup>`).join("")}
                   </select></label>
               </div>`
-            : `<div class="notice">This test isn't assigned to a class yet. <a href="#/test/${t.id}/build">Choose classes</a> to make named sheets, or make blank sheets below.</div>`}
+            : `<div class="notice">This test isn't assigned to a course yet. <a href="#/test/${t.id}/build">Choose a course</a> to make named sheets, or make blank sheets below.</div>`}
             <div class="form-row">
               <label>Extra blank sheets <span class="muted small">(student writes their name)</span>
                 <input id="p-blanks" type="number" min="0" max="60" value="${sel.blanks}" /></label>
@@ -1290,7 +1343,7 @@
       const first = jobs()[0];
       $("#preview").innerHTML = L.renderSheetSVG(t, {
         testCode: t.code, sheetCode: first ? 1 : 2,
-        studentName: first ? St.studentName(first.student) : "", className: first ? first.cls.name : "", date: fmtDate(t.date),
+        studentName: first ? St.studentName(first.student) : "", className: first ? St.sectionLabel(first.cls) : course ? course.name : "", date: fmtDate(t.date),
       });
     };
     $$("[data-pc]").forEach((cb) => (cb.onchange = () => { sel.classes = $$("[data-pc]").filter((x) => x.checked).map((x) => x.dataset.pc); update(); }));
@@ -1304,12 +1357,13 @@
       const list = [];
       for (const j of jobs()) {
         const sh = St.sheetFor(t, j.student.id, j.cls.id);
-        list.push({ testCode: t.code, sheetCode: sh.code, studentName: St.studentName(j.student), className: j.cls.name, date });
+        list.push({ testCode: t.code, sheetCode: sh.code, studentName: St.studentName(j.student), className: St.sectionLabel(j.cls), date });
       }
+      // Blank sheets: the section if there's just one, otherwise the course.
       const blankCls = classes.length === 1 ? classes[0] : null;
       for (let i = 0; i < sel.blanks; i++) {
         const sh = St.newBlankSheet(t, blankCls && blankCls.id);
-        list.push({ testCode: t.code, sheetCode: sh.code, className: blankCls ? blankCls.name : "", date });
+        list.push({ testCode: t.code, sheetCode: sh.code, className: blankCls ? St.sectionLabel(blankCls) : course ? course.name : "", date });
       }
       if (sel.key) {
         for (const v of vlabels) list.push({ testCode: t.code, sheetCode: L.SHEET_KEY, key: St.versionKey(t, v), version: vlabels.length > 1 ? v : null, date });
@@ -1362,7 +1416,10 @@
   const lastFirst = (s) => (s.last ? `${s.last}, ${s.first}` : s.first);
 
   function viewResults(t) {
-    const classes = t.classIds.map(St.getClass).filter(Boolean);
+    const classes = St.testSections(t);
+    const course = St.testCourse(t);
+    // A section of this test's course by its own name; any other in full.
+    const secName = (c) => (course && c.courseId === course.id ? St.sectionName(c) : St.sectionLabel(c));
     const vlabels = L.versionLabels(t);
     const hasV = vlabels.length > 1;
     const filter = ui(t).filter || "";
@@ -1374,12 +1431,12 @@
       const g = St.grade(t, scan);
       return { scan, student: f && f.student, cls: f && f.cls, g, nflag: St.flagCount(scan, g) };
     });
-    // Classes to filter by: the test's, plus any a scanned student is in.
+    // Sections to filter by: the test's, plus any a scanned student is in.
     const fclasses = classes.slice();
     for (const r of rows) if (r.cls && !fclasses.some((c) => c.id === r.cls.id)) fclasses.push(r.cls);
     const inFilter = (r) => (!filter || (r.cls && r.cls.id === filter)) && (!vfilter || r.g.version === vfilter);
     const named = rows.filter((r) => r.student && inFilter(r)).sort((a, b) => (a.student.last + a.student.first).localeCompare(b.student.last + b.student.first));
-    // Blank sheets not matched to a student belong to no class: left out while a class is chosen.
+    // Blank sheets not matched to a student belong to no section: left out while a section is chosen.
     const unassigned = rows.filter((r) => !r.student && !filter && (!vfilter || r.g.version === vfilter));
     const leftOut = filter ? rows.filter((r) => !r.student && (!vfilter || r.g.version === vfilter)).length : 0;
     const scannedIds = new Set(rows.filter((r) => r.student).map((r) => r.student.id));
@@ -1412,14 +1469,14 @@
     main.innerHTML = `
       ${testHeader(t, "results")}
       <div class="results-top">
-        ${fclasses.length > 1 ? `<div class="class-pick" role="group" aria-label="Class"><span class="class-pick-l">Class</span>${[{ id: "", name: "All classes" }].concat(fclasses).map((c) => `<button type="button" class="btn small ${filter === c.id ? "primary" : ""}" data-rcls="${c.id}" aria-pressed="${filter === c.id}">${esc(c.name)}</button>`).join("")}</div>` : ""}
+        ${fclasses.length > 1 ? `<div class="class-pick" role="group" aria-label="Section"><span class="class-pick-l">Section</span>${[{ id: "", label: "All sections" }].concat(fclasses.map((c) => ({ id: c.id, label: secName(c) }))).map((c) => `<button type="button" class="btn small ${filter === c.id ? "primary" : ""}" data-rcls="${c.id}" aria-pressed="${filter === c.id}">${esc(c.label)}</button>`).join("")}</div>` : ""}
         ${hasV ? `<label>Version <select id="r-vfilter"><option value="">All versions</option>${vlabels.map((v) => `<option value="${v}" ${vfilter === v ? "selected" : ""}>Version ${v}</option>`).join("")}</select></label>` : ""}
         <div class="spacer"></div>
         <button class="btn primary" id="r-hide" aria-pressed="${hide}" title="${hide ? "Show the student list, individual scores, high and low again" : "Hide the student list, individual scores, high and low, so you can show this page to the class"}">${hide ? "Show individual scores" : "Hide individual scores"}</button>
         ${hide ? "" : `<button class="btn" id="r-graded" ${graded.length ? "" : "disabled"} title="One graded copy per student to hand back: their own scanned sheet with the correct answers circled, ✓/✗ and their score">⬇ Graded copies of all bubble sheets (PDF)</button>
         <button class="btn" id="r-csv" ${graded.length ? "" : "disabled"}>Export CSV</button>`}
       </div>
-      ${leftOut ? `<p class="muted small">${leftOut} blank sheet${leftOut === 1 ? " isn't" : "s aren't"} matched to a student, so ${leftOut === 1 ? "it's" : "they're"} not in any class and left out here. Choose <strong>All classes</strong> to match ${leftOut === 1 ? "it" : "them"}.</p>` : ""}
+      ${leftOut ? `<p class="muted small">${leftOut} blank sheet${leftOut === 1 ? " isn't" : "s aren't"} matched to a student, so ${leftOut === 1 ? "it's" : "they're"} not in any section and left out here. Choose <strong>All sections</strong> to match ${leftOut === 1 ? "it" : "them"}.</p>` : ""}
       ${fk.some((k) => !k) ? `<div class="notice">The answer key is incomplete (${fk.filter(Boolean).length}/${fk.length}). Unkeyed questions aren't scored. <a href="#/test/${t.id}/build">Finish the key</a></div>` : ""}
       <div class="stats ${hide ? "class-view" : ""}">
         ${roster.length && !vfilter
@@ -1447,11 +1504,11 @@
         <h2>Students</h2>
         ${graded.length === 0 && missing.length === 0 ? `<p class="muted">Nothing scanned yet. Go to <a href="#/test/${t.id}/scan">3 · Scan</a>.</p>` : `
         <div class="table-wrap"><table class="table">
-          <thead><tr><th>${sortButton("name-sort", "Student", ui(t).studentSort, "name", ["A–Z", "Z–A"], "Sort by last name: A–Z, Z–A, or back to the usual order")}</th>${classes.length > 1 ? "<th>Class</th>" : ""}${hasV ? "<th>Ver.</th>" : ""}<th class="num"><span class="th-score">${named.length ? `<button type="button" class="th-copy" id="r-copy" title="Copy scores: each student's raw score, one per line, A–Z by last name (a blank line for anyone not scanned), to paste into a spreadsheet column" aria-label="Copy scores"><svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><rect x="5" y="5" width="8.5" height="9" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M3.5 10.5h-.2A1.3 1.3 0 0 1 2 9.2V3.3A1.3 1.3 0 0 1 3.3 2h5.4A1.3 1.3 0 0 1 10 3.3v.2" fill="none" stroke="currentColor" stroke-width="1.4"/></svg></button>` : ""}${sortButton("student-sort", "Score", ui(t).studentSort, "score", ["lowest first", "highest first"], "Sort by score: lowest first, highest first, or back to name order")}</span></th><th class="num">%</th><th>Check</th><th>Scanned</th><th></th></tr></thead>
+          <thead><tr><th>${sortButton("name-sort", "Student", ui(t).studentSort, "name", ["A–Z", "Z–A"], "Sort by last name: A–Z, Z–A, or back to the usual order")}</th>${classes.length > 1 ? "<th>Section</th>" : ""}${hasV ? "<th>Ver.</th>" : ""}<th class="num"><span class="th-score">${named.length ? `<button type="button" class="th-copy" id="r-copy" title="Copy scores: each student's raw score, one per line, A–Z by last name (a blank line for anyone not scanned), to paste into a spreadsheet column" aria-label="Copy scores"><svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><rect x="5" y="5" width="8.5" height="9" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M3.5 10.5h-.2A1.3 1.3 0 0 1 2 9.2V3.3A1.3 1.3 0 0 1 3.3 2h5.4A1.3 1.3 0 0 1 10 3.3v.2" fill="none" stroke="currentColor" stroke-width="1.4"/></svg></button>` : ""}${sortButton("student-sort", "Score", ui(t).studentSort, "score", ["lowest first", "highest first"], "Sort by score: lowest first, highest first, or back to name order")}</span></th><th class="num">%</th><th>Check</th><th>Scanned</th><th></th></tr></thead>
           <tbody>
             ${(() => {
               const rowHTML = (r) => r.student ? `<tr>
-              <td>${esc(lastFirst(r.student))}</td>${classes.length > 1 ? `<td>${esc(r.cls.name)}</td>` : ""}${vcol(r)}
+              <td>${esc(lastFirst(r.student))}</td>${classes.length > 1 ? `<td>${esc(secName(r.cls))}</td>` : ""}${vcol(r)}
               <td class="num">${fmtPts(r.g.score)}/${fmtPts(r.g.possible)}</td><td class="num"><strong>${pct(r.g.pct)}</strong></td>
               <td>${r.nflag ? `<span class="pill warn">${r.nflag} to check</span>` : ""}${Object.keys(r.scan.overrides || {}).length || r.scan.versionOverride ? `<span class="pill">edited</span>` : ""}</td>
               <td class="muted small">${fmtTime(r.scan.scannedAt)}</td>
@@ -1469,7 +1526,7 @@
               if (st && st.col === "name") list.sort((a, b) => (st.dir === 1 ? 1 : -1) * nameKey(a).localeCompare(nameKey(b)));
               return list.map(rowHTML).join("");
             })()}
-            ${missing.map((x) => `<tr class="missing"><td>${esc(lastFirst(x.student))}</td>${classes.length > 1 ? `<td>${esc(x.cls.name)}</td>` : ""}<td colspan="${ncols - 1 - (classes.length > 1 ? 1 : 0)}" class="muted">not scanned</td></tr>`).join("")}
+            ${missing.map((x) => `<tr class="missing"><td>${esc(lastFirst(x.student))}</td>${classes.length > 1 ? `<td>${esc(secName(x.cls))}</td>` : ""}<td colspan="${ncols - 1 - (classes.length > 1 ? 1 : 0)}" class="muted">not scanned</td></tr>`).join("")}
           </tbody>
         </table></div>`}
       </section>`}
@@ -1574,7 +1631,7 @@
           const o = {
             title: ttl(t), date,
             studentName: r.student ? St.studentName(r.student) : `Blank sheet #${r.scan.sheetCode}`,
-            className: r.cls ? r.cls.name : "",
+            className: r.cls ? St.sectionLabel(r.cls) : course ? course.name : "",
             version: hasV ? r.g.version : null,
             items: r.g.byPos.map((it) => ({ resp: it.resp, key: it.key, correct: it.correct, edited: !!(r.scan.overrides && r.scan.overrides[it.pos] != null) })),
             score: r.g.score, possible: r.g.possible, pct: r.g.pct,
@@ -1619,16 +1676,16 @@
       cb.classList.add("done");
       setTimeout(() => cb.classList.remove("done"), 1500);
       const blanks = people.filter((x) => !x.v).length;
-      toast(`Copied ${people.length - blanks} score${people.length - blanks === 1 ? "" : "s"}${filter ? ` for ${esc((fclasses.find((c) => c.id === filter) || {}).name || "this class")}` : ""}, one per line, A–Z by last name${blanks ? ` (${blanks} blank for not scanned)` : ""}. Paste into a spreadsheet column.`);
+      toast(`Copied ${people.length - blanks} score${people.length - blanks === 1 ? "" : "s"}${filter ? ` for ${esc(secName(fclasses.find((c) => c.id === filter)) || "this section")}` : ""}, one per line, A–Z by last name${blanks ? ` (${blanks} blank for not scanned)` : ""}. Paste into a spreadsheet column.`);
       track("results-copy-scores");
     };
     $("#r-csv").onclick = () => {
       const quick = (k) => { const { letters, all } = St.keyInfo(k); return letters.length > 1 ? (all ? `[${letters}]` : `(${letters})`) : letters; };
       const hasForm = graded.some((r) => r.student && r.student.form);
-      const head = ["Last", "First", ...(hasForm ? ["Form"] : []), "Class", ...(hasV ? ["Version"] : []), "Score", "Possible", "Percent", ...qc.map((_, i) => "Q" + qnum(t, i))];
+      const head = ["Last", "First", ...(hasForm ? ["Form"] : []), "Section", ...(hasV ? ["Version"] : []), "Score", "Possible", "Percent", ...qc.map((_, i) => "Q" + qnum(t, i))];
       const lines = [head];
       for (const r of graded) {
-        lines.push([r.student ? r.student.last : "", r.student ? r.student.first : `Blank sheet #${r.scan.sheetCode}`, ...(hasForm ? [(r.student && r.student.form) || ""] : []), r.cls ? r.cls.name : "",
+        lines.push([r.student ? r.student.last : "", r.student ? r.student.first : `Blank sheet #${r.scan.sheetCode}`, ...(hasForm ? [(r.student && r.student.form) || ""] : []), r.cls ? St.sectionLabel(r.cls) : "",
           ...(hasV ? [r.g.version + (r.g.versionInferred ? "?" : "")] : []),
           fmtPts(r.g.score), fmtPts(r.g.possible), (Math.round(r.g.pct * 10) / 10).toString(), ...r.g.items.map((it) => (it ? it.resp : ""))]);
       }
@@ -1789,37 +1846,50 @@
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("#modal").classList.contains("hidden")) $("#m-done") ? $("#m-done").click() : closeModal(); });
 
   /* ================================================================
-   * CLASSES
+   * COURSES (each with one or more sections; a section has the roster)
    * ================================================================ */
 
   function viewClasses(selId) {
-    const classes = St.db.classes;
-    const cls = St.getClass(selId) || classes[0];
+    const courses = St.db.courses;
+    // A link can name a section or a course (its first section).
+    const sel = St.getClass(selId) || St.sectionsOf(St.getCourse(selId))[0] || St.sectionsOf(courses[0])[0];
     main.innerHTML = `
-      <div class="page-head"><h1>Classes</h1><button class="btn primary" id="c-new">+ New class</button></div>
-      ${classes.length === 0 ? `<div class="card"><p>Add a class, then enter the roster manually or by uploading a screenshot.</p></div>` : `
+      <div class="page-head"><h1>Courses</h1><button class="btn primary" id="c-new">+ New course</button></div>
+      ${courses.length === 0 ? `<div class="card"><p>Add a course (e.g. AB Calculus), then enter its roster manually or by uploading a screenshot. A course taught to several groups can have sections (e.g. Period 1, Period 3), each with its own roster.</p></div>` : `
       <div class="classes-grid">
         <nav class="class-list card">
-          ${classes.map((c) => `<a href="#/classes/${c.id}" class="${cls && c.id === cls.id ? "active" : ""}">${esc(c.name)} <span class="muted">${c.students.length}</span></a>`).join("")}
+          ${courses.map((c) => {
+            const secs = St.sectionsOf(c);
+            if (secs.length === 1) return `<a href="#/courses/${secs[0].id}" class="course-link ${sel === secs[0] ? "active" : ""}">${esc(c.name)} <span class="muted">${secs[0].students.length}</span></a>`;
+            return `<div class="course-head">${esc(c.name)}</div>` + secs.map((s) => `<a href="#/courses/${s.id}" class="section-link ${sel === s ? "active" : ""}">${esc(s.name || "(unnamed section)")} <span class="muted">${s.students.length}</span></a>`).join("");
+          }).join("")}
         </nav>
         <section class="card" id="class-editor"></section>
       </div>`}`;
     $("#c-new").onclick = () => {
-      const name = prompt("Class name (e.g. “Algebra II – Period 3”)");
-      if (!name) return;
-      const c = St.addClass(name.trim());
+      const name = prompt("Course name (e.g. “AB Calculus”). You can add sections, like Period 3, afterwards.");
+      if (!name || !name.trim()) return;
+      const c = St.addCourse(name.trim());
       track("class-created");
-      location.hash = `#/classes/${c.id}`;
+      location.hash = `#/courses/${St.sectionsOf(c)[0].id}`;
     };
-    if (cls) renderClassEditor(cls);
+    if (sel) renderClassEditor(sel);
   }
 
   function renderClassEditor(cls) {
     const el = $("#class-editor");
     const students = St.sortedStudents(cls);
+    const course = St.courseOf(cls);
+    const secs = St.sectionsOf(course);
+    const multi = secs.length > 1;
+    const others = St.db.courses.filter((c) => c !== course);
     el.innerHTML = `
-      <div class="form-row"><label class="grow">Class name <input id="c-name" value="${esc(cls.name)}"/></label></div>
-      <h2>Roster <span class="muted small">(${students.length})</span></h2>
+      <div class="form-row">
+        <label class="grow">Course <input id="c-course-name" value="${esc(course.name)}"/></label>
+        ${multi ? `<label class="grow">Section <input id="c-name" value="${esc(cls.name)}" placeholder="e.g. Period 3"/></label>` : ""}
+      </div>
+      <p class="section-bar muted small">${multi ? `${secs.length} sections: ${secs.map((s) => esc(s.name || "(unnamed)")).join(", ")}` : "One section"} <button class="btn small" id="c-add-sec">+ Add section</button></p>
+      <h2>Roster${multi ? ` · ${esc(cls.name || "(unnamed section)")}` : ""} <span class="muted small">(${students.length})</span></h2>
       ${students.length ? `<div class="table-wrap"><table class="table roster">
         <thead><tr><th>First</th><th>Last</th><th class="form-col">Form <span class="muted">(optional)</span></th><th></th></tr></thead>
         <tbody>${students.map((s) => `<tr data-sid="${s.id}"><td><input class="s-first" value="${esc(s.first)}"/></td><td><input class="s-last" value="${esc(s.last)}"/></td><td class="form-col"><input class="s-form" value="${esc(s.form || "")}" placeholder="–"/></td><td><button class="icon-btn danger" data-rm title="Remove">✕</button></td></tr>`).join("")}</tbody>
@@ -1835,15 +1905,50 @@
         <div id="c-status" class="small"></div>
         <div id="c-preview"></div>
       </div>
-      <div class="danger-zone"><button class="btn ghost danger small" id="c-del">Delete class</button></div>`;
-    $("#c-name").oninput = (e) => { cls.name = e.target.value; cls.updatedAt = St.now(); saveSoon(); const a = $(`.class-list a.active`); if (a) a.firstChild.textContent = cls.name + " "; };
+      <div class="danger-zone">
+        ${others.length ? `<label class="small move-sec">Move ${multi ? "this section" : "this course's roster"} to <select id="c-move"><option value="">— choose a course —</option>${others.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join("")}</select></label>` : ""}
+        ${multi ? `<button class="btn ghost danger small" id="c-del">Delete section</button>` : ""}
+        <button class="btn ghost danger small" id="c-del-course">Delete course</button>
+      </div>`;
+    $("#c-course-name").oninput = (e) => { course.name = e.target.value; course.updatedAt = St.now(); saveSoon(); };
+    $("#c-course-name").onchange = () => { if (!course.name.trim()) course.name = "Untitled course"; St.save(); viewClasses(cls.id); };
+    if ($("#c-name")) {
+      $("#c-name").oninput = (e) => { cls.name = e.target.value; cls.updatedAt = St.now(); saveSoon(); };
+      $("#c-name").onchange = () => { cls.name = cls.name.trim(); St.save(); viewClasses(cls.id); };
+    }
+    $("#c-add-sec").onclick = () => {
+      // A course's only section has no name yet: name it first.
+      if (secs.length === 1 && !secs[0].name) {
+        const cur = prompt(`First, a name for the section you already have (its ${students.length} student${students.length === 1 ? "" : "s"}), e.g. “Period 3”`);
+        if (!cur || !cur.trim()) return;
+        secs[0].name = cur.trim(); secs[0].updatedAt = St.now();
+      }
+      const name = prompt(`Name of the new section of ${course.name} (e.g. “Period 5”)`);
+      if (!name || !name.trim()) { St.save(); viewClasses(cls.id); return; }
+      const s = St.addSection(course, name.trim());
+      track("section-created");
+      location.hash = `#/courses/${s.id}`;
+    };
+    const mv = $("#c-move");
+    if (mv) mv.onchange = () => {
+      const to = St.getCourse(mv.value);
+      if (!to) return;
+      const nTests = St.db.tests.filter((t) => St.testCourse(t) === course).length;
+      const msg = multi
+        ? `Move ${St.sectionLabel(cls)} to ${to.name}? It becomes a section of ${to.name} and takes ${to.name}'s tests instead of ${course.name}'s. Scanned results are kept.`
+        : `Move ${course.name}'s roster into ${to.name} as a section? ${course.name} has no other sections, so it's merged into ${to.name}${nTests ? `, and its ${nTests} test${nTests === 1 ? "" : "s"} move too` : ""}.`;
+      if (!confirm(msg)) { mv.value = ""; return; }
+      if (!multi && !cls.name) cls.name = course.name; // keep a name for the merged-in section
+      St.moveSection(cls, to);
+      viewClasses(cls.id);
+    };
     $$("tr[data-sid]", el).forEach((tr) => {
       const s = cls.students.find((x) => x.id === tr.dataset.sid);
       $(".s-first", tr).oninput = (e) => { s.first = e.target.value.trim(); cls.updatedAt = St.now(); saveSoon(); };
       $(".s-last", tr).oninput = (e) => { s.last = e.target.value.trim(); cls.updatedAt = St.now(); saveSoon(); };
       $(".s-form", tr).oninput = (e) => { s.form = e.target.value.trim(); cls.updatedAt = St.now(); saveSoon(); };
       $("[data-rm]", tr).onclick = () => {
-        if (!confirm(`Remove ${St.studentName(s)} from ${cls.name}? Their scanned results stay in your tests.`)) return;
+        if (!confirm(`Remove ${St.studentName(s)} from ${St.sectionLabel(cls)}? Their scanned results stay in your tests.`)) return;
         cls.students = cls.students.filter((x) => x !== s); cls.updatedAt = St.now(); St.save(); viewClasses(cls.id);
       };
     });
@@ -1876,7 +1981,7 @@
             <td><input data-f="first" value="${esc(r.first)}"/></td>
             <td><input data-f="last" value="${esc(r.last)}"/></td>
             <td class="form-col"><input data-f="form" value="${esc(r.form)}" placeholder="–"/></td>
-            <td class="muted small">${r.dup ? "already in class" : ""}</td></tr>`).join("")}</tbody>
+            <td class="muted small">${r.dup ? "already in this roster" : ""}</td></tr>`).join("")}</tbody>
         </table></div>
         <div class="btn-row">
           <button class="btn primary" id="imp-add" ${n ? "" : "disabled"}>Add ${n} student${n === 1 ? "" : "s"}</button>
@@ -1931,15 +2036,20 @@
       if (img) { e.preventDefault(); readImage(img); }
     };
 
-    $("#c-del").onclick = () => {
-      if (!confirm(`Delete the class "${cls.name}"? Tests and scanned results are kept.`)) return;
-      St.db.classes = St.db.classes.filter((c) => c !== cls);
-      for (const t of St.db.tests) t.classIds = t.classIds.filter((id) => id !== cls.id);
-      St.save(); location.hash = "#/classes";
+    if ($("#c-del")) $("#c-del").onclick = () => {
+      if (!confirm(`Delete the section ${St.sectionLabel(cls)} and its roster? Tests and scanned results are kept.`)) return;
+      St.deleteSection(cls);
+      location.hash = `#/courses/${course.id}`;
+    };
+    $("#c-del-course").onclick = () => {
+      const nTests = St.db.tests.filter((t) => St.testCourse(t) === course).length;
+      if (!confirm(`Delete the course ${course.name}${multi ? ` and its ${secs.length} sections` : ""}, with ${multi ? "their rosters" : "its roster"}? ${nTests ? `Its ${nTests} test${nTests === 1 ? "" : "s"} and scanned results are kept (not assigned to a course).` : "Scanned results are kept."}`)) return;
+      St.deleteCourse(course);
+      location.hash = "#/courses";
     };
   }
 
-  // A screenshot pasted anywhere on a class page goes to the roster import.
+  // A screenshot pasted anywhere on a course page goes to the roster import.
   let classPasteHandler = null;
   document.addEventListener("paste", (e) => {
     if (classPasteHandler && $("#c-import")) classPasteHandler(e);
@@ -2486,8 +2596,8 @@
     main.innerHTML = `
       <div class="page-head"><h1>Import/export</h1></div>
       <section class="card">
-        <p>All data (classes, tests, keys, results) is stored <strong>only in this browser on this device</strong>.
-          You have ${d.classes.length} class${d.classes.length === 1 ? "" : "es"}, ${d.tests.length} test${d.tests.length === 1 ? "" : "s"}, and ${d.scans.length} scanned sheet${d.scans.length === 1 ? "" : "s"} (${(size / 1024).toFixed(0)} KB).</p>
+        <p>All data (courses, tests, keys, results) is stored <strong>only in this browser on this device</strong>.
+          You have ${d.courses.length} course${d.courses.length === 1 ? "" : "s"}, ${d.tests.length} test${d.tests.length === 1 ? "" : "s"}, and ${d.scans.length} scanned sheet${d.scans.length === 1 ? "" : "s"} (${(size / 1024).toFixed(0)} KB).</p>
       </section>
       <section class="card">
         <h2>Back up or move to another device or browser</h2>
@@ -2523,13 +2633,13 @@
       if (!f) return;
       try {
         const c = await St.importBackup(await f.text());
-        toast(`Imported: ${c.classes} class(es), ${c.tests} test(s), ${c.scans} scan(s)${c.images ? ` and ${c.images} scanned image${c.images === 1 ? "" : "s"}` : ""} added or updated.`, "good");
+        toast(`Imported: ${c.courses} course(s), ${c.classes} section(s), ${c.tests} test(s), ${c.scans} scan(s)${c.images ? ` and ${c.images} scanned image${c.images === 1 ? "" : "s"}` : ""} added or updated.`, "good");
         viewData();
       } catch (err) { alert("Import failed: " + err.message); }
       e.target.value = "";
     };
     $("#d-erase").onclick = () => {
-      if (prompt('This deletes all classes, tests and results on this device. Type ERASE to confirm.') === "ERASE") { St.eraseAll(); toast("All data erased."); viewData(); }
+      if (prompt('This deletes all courses, tests and results on this device. Type ERASE to confirm.') === "ERASE") { St.eraseAll(); toast("All data erased."); viewData(); }
     };
   }
 

@@ -8,18 +8,25 @@ stored in your browser on your device.
 
 ## How it works
 
-1. **Classes.** Create a class and add its roster. You can paste a
+1. **Courses.** Create a course (e.g. *AB Calculus*) and add its roster. A
+   course taught to several groups can have **sections** (*Period 1*,
+   *Period 3*, *Block A*: any names), each with its own roster: **+ Add
+   section** on the course. A section can be renamed, moved to another
+   course (moving a one-section course's roster into another course merges
+   the two, tests included) or deleted. You can paste a
    **screenshot** of the roster (Ctrl+V / ⌘V), drop an image file, or paste text:
    one student per line (`Last, First` or `First Last`), or rows copied from a
    spreadsheet or CSV export, with or without a header row. A form or grade in
    brackets, such as `(IV)` or `(11)`, or a Form/Grade/Year column, is saved as
    the student's optional **Form**. Other tags like "Advanced" or "AP", and
    numbering, emails and IDs, are dropped. You check and edit the names in a
-   preview before they're added, and students already in the class are skipped.
+   preview before they're added, and students already in the roster are skipped.
    Screenshots are read in the browser with the bundled Tesseract OCR engine
    (`vendor/tesseract`). Nothing is uploaded, but it can drop accents
    (Román → Roman), so check the preview.
-2. **Build.** Create a test. If you have it as a Word (`.docx`), LaTeX
+2. **Build.** Create a test and choose its course (a test belongs to one
+   course). For a course with sections, every section takes it unless you
+   untick one, and a section added later takes it too. If you have it as a Word (`.docx`), LaTeX
    (`.tex`) or PDF file, upload it under **Upload your Word, LaTeX or PDF file
    here**:
    MultiGrader sets up the question format from its multiple-choice questions
@@ -47,8 +54,10 @@ stored in your browser on your device.
    not shown once a test file is uploaded)
    copies its sections, points and number of versions; the key stays empty.
    **Duplicate** on the Tests page copies a whole test, key included. The
-   Tests page lists tests under each class (with a count), tests not yet
-   assigned to a class first; a test for two classes appears under both.
+   Tests page lists tests under each course (with a count), tests not yet
+   assigned to a course first. **Archive** takes a test you're done with off
+   the list (under **Archived tests** at the bottom, with **Restore**); its
+   results stay and its sheets still scan.
 3. **Print.** **⬇ Download PDF** gives one Letter-size page per sheet: one for
    each student with their name on it, plus optional blank sheets (the student
    writes a name, and you match it after scanning) and an answer-key sheet you
@@ -71,10 +80,10 @@ stored in your browser on your device.
    analysis. Click any
    response (an answer, "blank" or "multiple") to see which students gave it;
    click a name to open that student's sheet.
-   - **Class** buttons (when the students come from more than one class) show
-     one class at a time: its scores, statistics and item analysis.
+   - **Section** buttons (when the students come from more than one section)
+     show one section at a time: its scores, statistics and item analysis.
      Blank sheets not yet matched to a student are left out until you pick
-     **All classes**.
+     **All sections**.
    - **Review** shows the scanned sheet with every mark outlined. Click a
      letter to fix anything misread. For a question marked "to check", click
      **✓ Confirm** if the scanner read it correctly, or **Confirm all as
@@ -93,7 +102,7 @@ stored in your browser on your device.
    - The small copy button beside the **Score** header copies each student's raw score, one per line in
      alphabetical order by last name (a blank line for anyone not scanned),
      ready to paste into a spreadsheet column beside the same roster. It
-     copies only the class shown.
+     copies only the section shown.
    - Export results as CSV.
    - **Hide individual scores**, for showing the page to the class (on a
      board or projector): hides the student list, every individual score,
@@ -346,7 +355,8 @@ Run the tests (needs Node and Playwright):
 ```bash
 node tests/run-scanner-tests.js   # 21 synthetic photos: tilt, rotation, curl, shadow, blur, blurry webcam…
 node tests/run-stress-tests.js    # 60 random sheets × marking styles × photo conditions; no unflagged misreads
-node tests/e2e.js                 # class → test → print → fill + photograph → scan → results
+node tests/e2e.js                 # course → test → print → fill + photograph → scan → results
+node tests/e2e-courses.js         # courses and sections; old classes converted; archive
 node tests/e2e-versions.js        # versions, either / all-required keys, missing version bubble
 node tests/latex-test.js          # finding and reordering questions in .tex files
 node tests/e2e-latex.js           # upload .tex → key from \CorrectChoice → shuffle → download
