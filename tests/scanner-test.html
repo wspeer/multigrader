@@ -191,6 +191,11 @@ window.CASES = [
   { name: "laptop webcam 720p, sheet farther away", seed: 17, sections: SECTIONS_B, outW: 1280, outH: 720, fill: 0.5, tilt: -4, noise: 6, blur: 0.6, jpeg: 0.8 },
   { name: "laptop webcam 720p, sheet held sideways", seed: 18, sections: SECTIONS_A, outW: 1280, outH: 720, fill: 0.75, rotate: 1, tilt: 2, noise: 6, blur: 0.7, jpeg: 0.8 },
   { name: "small in frame (far away)", seed: 8, sections: SECTIONS_A, outW: 1920, outH: 1080, fill: 0.6, tilt: 5, noise: 5 },
+  // Blurry webcam frames (hand moving, focus hunting, dim light): the corner
+  // squares' white gap blurs shut.
+  { name: "blurry webcam 720p (corner squares blurred solid)", seed: 19, sections: SECTIONS_A, outW: 1280, outH: 720, fill: 0.8, tilt: 3, noise: 10, blur: 1.9, light: 0.35 },
+  { name: "very blurry webcam 720p, versions", seed: 20, sections: SECTIONS_B, versions: 4, outW: 1280, outH: 720, fill: 0.85, tilt: -2, noise: 10, blur: 2.4, light: 0.3 },
+  { name: "blurry webcam 720p, sheet at arm's length", seed: 21, sections: SECTIONS_A, outW: 1280, outH: 720, fill: 0.5, tilt: 3, noise: 7, blur: 0.8, light: 0.35 },
 ];
 
 /* Used by the end-to-end test: fill in a printed sheet and photograph it. */

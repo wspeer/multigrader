@@ -2253,13 +2253,15 @@
         if (phone) sendFrame(); else commitScan(data, "camera");
       } else {
         cam.lastSig = sig;
+        cam.lastSigAt = nowMs;
         setStatus("Reading… hold steady");
       }
       return;
     }
-    cam.lastSig = null;
+    if (cam.lastSig && nowMs - cam.lastSigAt > 2000) cam.lastSig = null;
     if (nowMs - cam.lastSeen > 1200) cam.committed = null;
     if (cam.committed) return; // keep the last result on screen until the sheet is removed
+    if (cam.lastSig) return; // still "Reading… hold steady"
     if (res.status === "unknown-test") setStatus(phone ? `This sheet is for a test that isn't on the computer (test ${res.testCode}).` : `This sheet is for a test that isn't on this device (test ${res.testCode}). Import it from <a href="#/data">Import/export</a>.`, "warn");
     else if (res.status === "no-code") setStatus("Sheet found. Hold it flat, steady and fully in view…");
     else if (res.status === "layout-error") setStatus("This test's format can't be laid out on a sheet.", "bad");

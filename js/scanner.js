@@ -175,29 +175,56 @@
    * length from a 720p laptop webcam) the thin outer ring breaks up, and a
    * more lenient threshold (0.9) closes it, or a stricter one (0.6) keeps the
    * white gap from filling in. */
-  function findMarkerCandidates(G, ks = [0.78], into = []) {
+  function findMarkerCandidates(G, ks = [0.78], into = [], solidInto = null) {
     const out = into;
+    const near = (list, m) => list.some((o) => Math.hypot(o.x - m.x, o.y - m.y) < Math.max(o.size, m.size) * 0.5);
     for (const k of ks) {
-      for (const m of markersAt(G, k)) {
-        if (!out.some((o) => Math.hypot(o.x - m.x, o.y - m.y) < Math.max(o.size, m.size) * 0.5)) out.push(m);
-      }
+      const solid = solidInto ? [] : null;
+      for (const m of markersAt(G, k, solid)) if (!near(out, m)) out.push(m);
+      if (solid) for (const m of solid) if (!near(solidInto, m)) solidInto.push(m);
     }
     return out;
   }
 
-  function markersAt(G, k) {
+  /* Into `solidOut` (if given) go possible blurred markers: blur fills in the
+   * white gap, leaving one solid dark square (or just the solid centre).
+   * They're used only when the usual search fails (see hullQuads and
+   * polishCorners). */
+  function markersAt(G, k, solidOut = null) {
     const { w, h } = G;
     const dark = threshold(G, k);
     const C = components(dark, w, h);
     const out = [];
     for (let l = 1; l < C.count; l++) {
       const a = C.area[l];
-      if (a < 20) continue;
       const bw = C.maxx[l] - C.minx[l] + 1, bh = C.maxy[l] - C.miny[l] + 1;
-      if (bw < 7 || bh < 7) continue;
       const asp = bw / bh;
-      if (asp < 0.4 || asp > 2.5) continue;
       const fill = a / (bw * bh);
+      if (solidOut && a >= 12 && bw >= 4 && bh >= 4 && asp >= 0.75 && asp <= 1.33 && fill >= 0.6) (() => {
+        const cx = C.sx[l] / a, cy = C.sy[l] / a;
+        if (Math.abs(cx - (C.minx[l] + C.maxx[l]) / 2) > 0.12 * bw || Math.abs(cy - (C.miny[l] + C.maxy[l]) / 2) > 0.12 * bh) return;
+        // The white paper around it must be in the picture.
+        if (cx < bw * 1.6 || cy < bh * 1.6 || cx > w - bw * 1.6 || cy > h - bh * 1.6) return;
+        // A corner square sits on white paper: dark middle, light all around.
+        const px = (x, y) => G.g[Math.min(h - 1, Math.max(0, Math.round(y))) * w + Math.min(w - 1, Math.max(0, Math.round(x)))];
+        const inner = (px(cx, cy) + px(cx - bw * 0.15, cy) + px(cx + bw * 0.15, cy) + px(cx, cy - bh * 0.15) + px(cx, cy + bh * 0.15)) / 5;
+        // Just outside the whole square, or (when only its solid centre shows)
+        // just outside where the whole square would be.
+        const ringAt = (f) => {
+          const ring = [];
+          for (let j = 0; j < 16; j++) { const an = (j * Math.PI) / 8; ring.push(px(cx + Math.cos(an) * bw * f, cy + Math.sin(an) * bh * f)); }
+          return ring.sort((p1, p2) => p1 - p2);
+        };
+        const light = (ring) => ring[8] >= inner + 45 && ring[3] >= inner + 25;
+        // (The centre is 3/7 of the square: its outer ring is at 1 × the
+        // centre's width from the middle, white paper from about 1.2.)
+        const outside = ringAt(1.5);
+        if (!light(ringAt(0.95)) && !(light(outside) && ringAt(1.0)[8] < outside[8] - 12)) return;
+        solidOut.push({ x: cx, y: cy, size: Math.sqrt(bw * bh), solid: true });
+      })();
+      if (a < 20) continue;
+      if (bw < 7 || bh < 7) continue;
+      if (asp < 0.4 || asp > 2.5) continue;
       if (fill < 0.15 || fill > 0.8) continue;
       const cx = C.sx[l] / a, cy = C.sy[l] / a;
       if (Math.abs(cx - (C.minx[l] + C.maxx[l]) / 2) > 0.15 * bw) continue;
@@ -283,6 +310,91 @@
       }
     quads.sort((x, y) => y.area - x.area);
     return quads.map((x) => x.q);
+  }
+
+  /* For blurred corner squares, which can't be told from filled bubbles by
+   * size: the corner squares are the outermost marks on the sheet, so try
+   * quadrilaterals of the outermost candidates (the convex hull), largest
+   * first. */
+  function convexHull(cands) {
+    const pts = cands.slice().sort((a, b) => a.x - b.x || a.y - b.y);
+    if (pts.length < 3) return pts;
+    const cross = (o, a, b) => (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
+    const lower = [], upper = [];
+    for (const p of pts) { while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], p) <= 0) lower.pop(); lower.push(p); }
+    for (let i = pts.length - 1; i >= 0; i--) { const p = pts[i]; while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], p) <= 0) upper.pop(); upper.push(p); }
+    return lower.slice(0, -1).concat(upper.slice(0, -1));
+  }
+
+  function hullQuads(cands) {
+    const hull = convexHull(cands);
+    if (hull.length < 4 || hull.length > 30) return [];
+    const quads = [];
+    const n = hull.length;
+    const len = (p, r) => Math.hypot(p.x - r.x, p.y - r.y);
+    for (let a = 0; a < n; a++) for (let b = a + 1; b < n; b++) for (let d = b + 1; d < n; d++) for (let e = d + 1; e < n; e++) {
+      const q = orderClockwise([hull[a], hull[b], hull[d], hull[e]]);
+      const ms = (hull[a].size + hull[b].size + hull[d].size + hull[e].size) / 4;
+      const area = Math.abs(quadArea(q));
+      if (area < ms * ms * 60) continue;
+      // Shaped like the corner squares' layout (180 × 243 mm), give or take
+      // perspective: opposite sides alike, long side 1.05–1.9 × the short.
+      const s = [0, 1, 2, 3].map((i) => len(q[i], q[(i + 1) % 4]));
+      if (s[0] / s[2] > 1.6 || s[2] / s[0] > 1.6 || s[1] / s[3] > 1.6 || s[3] / s[1] > 1.6) continue;
+      const r = (s[0] + s[2]) / (s[1] + s[3]);
+      const long = Math.max(r, 1 / r);
+      if (long < 1.05 || long > 1.9) continue;
+      quads.push({ q, area });
+    }
+    quads.sort((x, y) => y.area - x.area);
+    return quads.map((x) => x.q);
+  }
+
+  /* After finding the sheet from blurred corner squares: re-centre each corner
+   * on the whole square where the fit says it is, refit, and keep the result
+   * only if every corner is a dark square on white paper and the ID strip
+   * still reads the same. */
+  function polishCorners(G, found) {
+    let H = found.H;
+    const half = L.FID_SIZE / 2;
+    const fids = PAGE_CORNERS;
+    let pts = fids.map(([fx, fy]) => {
+      let [x, y] = project(H, fx, fy);
+      const [ax, ay] = project(H, fx - half, fy), [bx, by] = project(H, fx + half, fy);
+      const size = Math.hypot(bx - ax, by - ay);
+      for (let it = 0; it < 4; it++) {
+        // Dark-weighted centre over about one square-width around (x, y).
+        const hw = Math.max(3, Math.round(size * 0.85));
+        const x0 = Math.max(0, Math.round(x - hw)), x1 = Math.min(G.w - 1, Math.round(x + hw));
+        const y0 = Math.max(0, Math.round(y - hw)), y1 = Math.min(G.h - 1, Math.round(y + hw));
+        let lo = 255, hi = 0;
+        for (let yy = y0; yy <= y1; yy++) for (let xx = x0; xx <= x1; xx++) { const v = G.g[yy * G.w + xx]; if (v < lo) lo = v; if (v > hi) hi = v; }
+        if (hi - lo < 30) break;
+        const thr = (lo + hi) / 2;
+        let sw = 0, sx = 0, sy = 0;
+        for (let yy = y0; yy <= y1; yy++) for (let xx = x0; xx <= x1; xx++) { const v = G.g[yy * G.w + xx]; if (v < thr) { const wt = thr - v; sw += wt; sx += wt * xx; sy += wt * yy; } }
+        if (!sw) break;
+        x = sx / sw; y = sy / sw;
+      }
+      return [x, y];
+    });
+    H = solveHomography(fids, pts);
+    if (!H) return null;
+    pts = fids.map(([fx, fy]) => project(H, fx, fy));
+    for (const [fx, fy] of fids) {
+      // Dark centre, dark outer ring (4.5 mm out, where a bubble would show
+      // white paper), white paper around it.
+      const white = Math.max(1, Math.min(meanPatch(G, H, fx - half * 1.9, fy, 1, half, 3), meanPatch(G, H, fx + half * 1.9, fy, 1, half, 3),
+        meanPatch(G, H, fx, fy - half * 1.9, half, 1, 3), meanPatch(G, H, fx, fy + half * 1.9, half, 1, 3)));
+      const centre = 1 - meanPatch(G, H, fx, fy, 1, 1, 3) / white;
+      const ring = [];
+      for (let j = 0; j < 8; j++) { const an = (j * Math.PI) / 4, r = j % 2 ? 4.5 * Math.SQRT2 : 4.5; ring.push(1 - sampleAt(G, H, fx + Math.cos(an) * r, fy + Math.sin(an) * r) / white); }
+      ring.sort((a, b) => a - b);
+      if (centre < 0.15 || ring[1] < 0.1) return null;
+    }
+    const code = readCode(G, H);
+    if (!code || code.testCode !== found.code.testCode || code.sheetCode !== found.code.sheetCode) return null;
+    return { H, code, corners: pts };
   }
 
   /* ---------------- reading ---------------- */
@@ -510,9 +622,9 @@
     const G = imageData.g ? imageData : toGray(imageData);
     const { img: S, scale } = downscale(G, opts.detectMaxDim || 1280);
     const toFull = (m) => refineMarker(G, { x: m.x * scale + (scale - 1) / 2, y: m.y * scale + (scale - 1) / 2, size: m.size * scale });
-    const locate = (cands) => {
+    const locate = (cands, quadsOf = candidateQuads) => {
       if (cands.length < 4) return { found: null, quads: [] };
-      const quads = candidateQuads(cands).slice(0, 8);
+      const quads = quadsOf(cands).slice(0, quadsOf === candidateQuads ? 8 : 24);
       for (const q of quads) {
         for (let rot = 0; rot < 4; rot++) {
           const dst = [0, 1, 2, 3].map((i) => [q[(i + rot) % 4].x, q[(i + rot) % 4].y]);
@@ -525,15 +637,39 @@
       return { found: null, quads };
     };
     // Usual threshold first; only if that doesn't find the sheet, try the others.
-    const raw = findMarkerCandidates(S, [0.78]);
+    const solidRaw = opts.blurFallback === false ? null : [];
+    const raw = findMarkerCandidates(S, [0.78], [], solidRaw);
     let cands = raw.map(toFull);
     let { found, quads } = locate(cands);
     if (!found) {
       const n0 = raw.length;
-      findMarkerCandidates(S, [0.9, 0.6], raw);
+      findMarkerCandidates(S, [0.9, 0.6], raw, solidRaw);
       if (raw.length > n0) {
         cands = cands.concat(raw.slice(n0).map(toFull));
         ({ found, quads } = locate(cands));
+      }
+    }
+    if (!found && opts.blurFallback !== false) {
+      // Blurred corner squares (camera shake, focus, dim light): solid squares.
+      const solid = solidRaw.map(toFull);
+      const more = solid.filter((m) => !cands.some((o) => Math.hypot(o.x - m.x, o.y - m.y) < Math.max(o.size, m.size) * 0.5));
+      if (more.length) {
+        const all = cands.concat(more);
+        const r = locate(all, hullQuads);
+        let polished = r.found && polishCorners(G, r.found);
+        // Something stray outside the sheet can hide a corner square inside
+        // the outline: try again without each outermost point in turn.
+        if (!polished) {
+          const hull = convexHull(all);
+          if (hull.length <= 16) for (const p of hull) {
+            const r2 = locate(all.filter((m) => m !== p), hullQuads);
+            polished = r2.found && polishCorners(G, r2.found);
+            if (polished) break;
+            if (!r.quads.length) r.quads = r2.quads;
+          }
+        }
+        if (polished) { found = polished; quads = r.quads; }
+        else if (!quads.length) quads = r.quads;
       }
     }
     const base = { markers: cands, width: G.w, height: G.h };
