@@ -57,12 +57,16 @@ stored in your browser on your device.
 
    A tag on each multi-letter row switches between the two.
 
-   Numbering starts at 1. For a test that continues another part's numbering,
-   set **First question number** (under the sections), say to 19: the answer
-   sheet, key, versions, results and CSV all count from 19. An uploaded file
-   sets it from its first answer-sheet question, including LaTeX that starts the
-   count with `\setcounter{question}{18}`, `\setcounter{enumi}{18}` or
-   `\begin{enumerate}[start=19]`.
+   Numbering starts at 1. **Question numbers** (under the sections) takes a
+   first number, say 19, for a test that continues another part's numbering,
+   or a list with gaps, such as `1-10, 15, 18`, when the multiple-choice
+   questions are mixed with free-response ones (numbering goes on counting up
+   after the last number listed). The answer sheet, key, versions, results
+   and CSV all use these numbers. An uploaded file sets them from its
+   answer-sheet questions, so the sheet's numbers match the file's (1–10, 15,
+   18), including LaTeX that starts the count with `\setcounter{question}{18}`,
+   `\setcounter{enumi}{18}` or `\begin{enumerate}[start=19]`. Any section can
+   be removed, even the only one, to start the format over.
 
    To reuse a layout, **Copy the format of another test** (under the format;
    not shown once a test file is uploaded)
@@ -268,8 +272,9 @@ MultiGrader.
   are tasks ("a) Find…", "b) Write…", or ones that ask a question) make a
   written question, not answer choices. Change the list if
   needed; the count must match the test. The other questions stay where they
-  are. If the file's numbers differ from the answer sheet's (file 16 is Q9),
-  that's shown too.
+  are. The answer sheet uses the file's numbers. If you've numbered it
+  differently, the difference is shown (file 16 is Q9), with a button to
+  number the sheet as in the file.
 - **What stays in place:** page breaks, section breaks, headings ("Part
   Two…", lines in capitals, "End of test", "Check your work"), and the blank
   lines after each question, so each page keeps its spacing. Text boxes,

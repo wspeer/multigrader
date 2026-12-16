@@ -61,8 +61,23 @@
 
   /* The number printed for the first question (1 unless the test says). */
   function firstNumber(test) {
+    const list = test && test.qNums;
+    if (Array.isArray(list) && list.length) return list[0];
     const n = parseInt(test && test.startNum, 10);
     return n >= 1 && n <= 999 ? n : 1;
+  }
+  /* The number printed for question i (from 0): counting up from the first
+   * number, or the test's own list ("1–10, 15, 18", as in its file), which
+   * goes on counting up after its last number. */
+  function questionNumber(test, i) {
+    const list = test && test.qNums;
+    if (Array.isArray(list) && list.length) return i < list.length ? list[i] : list[list.length - 1] + (i - list.length + 1);
+    return firstNumber(test) + i;
+  }
+  /* Which question (from 1) has printed number n, or 0. */
+  function questionPos(test, n, count) {
+    for (let i = 0; i < count; i++) if (questionNumber(test, i) === n) return i + 1;
+    return 0;
   }
 
   function sectionChoices(section) {
@@ -153,7 +168,7 @@
           cx: x + LABEL_W + PITCH_X / 2 + k * PITCH_X,
           cy,
         }));
-        questions.push({ index: i, num: firstNumber(test) + i, col: ci, row, x, cy, bubbles });
+        questions.push({ index: i, num: questionNumber(test, i), col: ci, row, x, cy, bubbles });
       }
       x += col.width + gap;
     });
@@ -532,6 +547,8 @@
     PRESETS,
     sectionChoices,
     firstNumber,
+    questionNumber,
+    questionPos,
     questionChoices,
     layoutSignature,
     versionLabels,

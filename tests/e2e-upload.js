@@ -114,7 +114,7 @@ async function makeTestPdf(scan, keyed) {
   assert((await secs()) === "9AD", "format set from the file: 9 × A–D (free-response 7 and 8 left out)");
   assert(/Question format set from the file: 9 × A–D/.test(await page.textContent("#toast")), "toast says what was set");
   assert((await page.inputValue("#src-sel")) === "1–6, 9–11", "answer-sheet questions: 1–6, 9–11");
-  assert(/the other 2 stay where they are/.test(await card()), "free-response questions mentioned");
+  assert(/the 2 free-response stay where they are/.test(await card()), "free-response questions mentioned");
   assert((await page.$$(".sec-row")).length === 1 && (await page.inputValue(".sec-row .sec-count")) === "9", "Question format card shows it");
 
   // changing the list of questions updates the format while it's still the file's
@@ -202,7 +202,15 @@ async function makeTestPdf(scan, keyed) {
   assert((await secs()) === "2TF,2AC,1AE", "heading, choices and free response: 2 × T/F, 2 × A–C, 1 × A–E");
   assert((await page.inputValue("#src-sel")) === "1–4, 6", "the free-response question (5) is left out");
   assert((await page.evaluate(() => MGStore.flatKey(MGStore.db.tests[0]).join(","))) === ",,B,A,D", "\\CorrectChoice answers filled in");
-  assert(/Numbering on the answer sheet: Q1–4 = file 1–4, Q5 = file 6/.test(await card()), "file and answer-sheet numbering shown");
+  assert((await page.evaluate(() => MGLayout.computeLayout(MGStore.db.tests[0]).questions.map((q) => q.num).join(","))) === "1,2,3,4,6" && !/Numbering on the answer sheet/.test(await card()), "the answer sheet is numbered as in the file (1–4, 6), so no numbering note");
+  // Numbered differently by hand: the note offers the file's numbers again.
+  await page.fill("#t-start", "1");
+  await page.dispatchEvent("#t-start", "change");
+  await page.waitForSelector("#use-file-nums");
+  assert(/Numbering on the answer sheet: Q1–4 = file 1–4, Q5 = file 6/.test(await card()), "file and answer-sheet numbering shown when they differ");
+  await page.click("#use-file-nums");
+  await page.waitForFunction(() => !document.querySelector("#use-file-nums"));
+  assert((await page.evaluate(() => MGLayout.computeLayout(MGStore.db.tests[0]).questions.map((q) => q.num).join(","))) === "1,2,3,4,6", "“Number the sheet as in the file”");
 
   // ---- LaTeX: "% multigrader: ..." comments say exactly what each part is ----
   const DIRECTIVE_TEX = String.raw`\documentclass{exam}
@@ -313,6 +321,39 @@ async function makeTestPdf(scan, keyed) {
   await page.fill("#t-start", "0");
   await page.dispatchEvent("#t-start", "change");
   assert((await page.inputValue("#t-start")) === "1" && (await sheetNums()).startsWith("1,2"), "0 is not allowed: back to 1");
+  // A list with gaps: numbered as typed, counting on after the last.
+  await page.fill("#t-start", "1-3, 7, 9");
+  await page.dispatchEvent("#t-start", "change");
+  await page.waitForTimeout(200);
+  assert((await sheetNums()).startsWith("1,2,3,7,9,10,11") && (await keyNums()).startsWith("1,2,3,7,9,10") && /^1–3, 7, 9–\d+$/.test(await page.inputValue("#t-start")), "typing 1-3, 7, 9: sheet and key numbered 1, 2, 3, 7, 9, 10…: " + (await page.inputValue("#t-start")));
+  assert(/^Q1–3, 7, 9–\d+$/.test(await page.textContent(".sec-range")), "the section shows Q1–3, 7, 9–…");
+  await page.fill("#t-start", "5");
+  await page.dispatchEvent("#t-start", "change");
+  await page.waitForTimeout(200);
+  assert((await sheetNums()).startsWith("5,6,7") && !(await page.evaluate(() => "qNums" in MGStore.db.tests[0])), "typing 5: back to counting up from 5");
+  // Removing the only section leaves no questions; adding one works again.
+  while (await page.$("[data-rm]")) { await page.click("[data-rm]"); await page.waitForTimeout(150); }
+  assert((await page.evaluate(() => MGStore.db.tests[0].sections.length)) === 0 && /Add at least one question/.test(await page.textContent("#format")), "the only section can be removed");
+  await page.click("[data-add='AE']");
+  await page.waitForSelector(".sec-row");
+  assert((await page.evaluate(() => MGStore.db.tests[0].sections.map((x) => x.count + x.type).join())) === "5AE", "then + A–E adds one");
+
+  // A Word file whose multiple-choice questions skip numbers (1, 2, 4): the sheet uses the file's numbers.
+  {
+    const { packDoc } = require("./docx-stress-test.js");
+    const esc = (x) => x.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+    const P = (x, ppr = "") => `<w:p>${ppr ? `<w:pPr>${ppr}</w:pPr>` : ""}<w:r><w:t xml:space="preserve">${esc(x)}</w:t></w:r></w:p>`;
+    const Q = (x) => P(x, '<w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>');
+    const body = [P("Quiz"), Q("Which is prime?"), P("a) 4 b) 6 c) 7 d) 9"), Q("Which is even?"), P("a) 3 b) 5 c) 8 d) 9"),
+      Q("Explain why the square root of 2 is irrational."), P(""), Q("Which is a square?"), P("a) 5 b) 9 c) 11 d) 13")];
+    const docx = Buffer.from(await (await packDoc({ body, start: 1 })).arrayBuffer());
+    await newTest();
+    await page.setInputFiles("#tex-in", { name: "gaps.docx", mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", buffer: docx });
+    await page.waitForFunction(() => /as found in the file/.test(document.querySelector("#upload-card").textContent));
+    assert((await page.inputValue("#src-sel")) === "1–2, 4" && /the 1 free-response stays where it is/.test(await card()), "file questions 1–2, 4; the free-response one stays");
+    assert((await sheetNums()) === "1,2,4" && (await keyNums()) === "1,2,4" && (await page.inputValue("#t-start")) === "1–2, 4", "sheet and key numbered 1, 2, 4, as in the file");
+    assert(!/Numbering on the answer sheet/.test(await card()), "numbers match the file: no numbering note");
+  }
   // enumerate with start=19
   const ENUM_TEX = String.raw`\documentclass{article}
 \begin{document}

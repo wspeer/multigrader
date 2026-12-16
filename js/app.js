@@ -9,9 +9,21 @@
   const uiState = {}; // per-test view state that shouldn't be saved
   const ui = (t) => uiState[t.id] || (uiState[t.id] = {});
   const ttl = (t) => (t.title && t.title.trim()) || "Untitled test";
-  // Question numbers as printed (a test may start at, say, 19).
-  const qnum = (t, i) => L.firstNumber(t) + i;
-  const qspan = (t, r) => `${qnum(t, r.start)}${r.n > 1 ? "–" + qnum(t, r.end) : ""}`;
+  // Question numbers as printed (a test may start at, say, 19, or follow its
+  // file's numbers: 1–10, 15, 18).
+  const qnum = (t, i) => L.questionNumber(t, i);
+  // Printed numbers of questions a..b (from 0) as ranges: "1–10", "15, 18".
+  const qlist = (t, a, b) => {
+    const out = [];
+    for (let i = a; i <= b; i++) {
+      const n = qnum(t, i), last = out[out.length - 1];
+      if (last && n === last[1] + 1) last[1] = n; else out.push([n, n]);
+    }
+    return out.map(([x, y]) => (x === y ? `${x}` : `${x}–${y}`)).join(", ");
+  };
+  const qspan = (t, r) => qlist(t, r.start, r.end);
+  // Typed question numbers (as printed) → positions from 1; unknown ones dropped.
+  const qpos = (t, n) => L.questionPos(t, n, L.questionChoices(t).length);
   // Anonymous usage counts (GoatCounter, no cookies): a fixed event name
   // only, never names, titles, scores, codes or file contents. Not counted
   // on localhost, and nothing breaks if the counter is blocked.
@@ -246,7 +258,7 @@
         ${tests.length ? testGroups(tests) : `<p class="muted">No tests in use. Archived tests are below.</p>`}
         ${archived.length ? `<details class="archived-tests" id="archived" ${showArchived ? "open" : ""}>
           <summary>Archived tests (${archived.length})</summary>
-          <p class="muted small">Hidden from the list above; their results stay, and their sheets still scan.</p>
+          <p class="muted small">Hidden from the list above, results still saved.</p>
           ${testGroups(archived)}
         </details>` : ""}`}
     `;
@@ -452,7 +464,7 @@
             ${locked ? "" : `<span class="sec-btns">
               <button class="icon-btn" data-up title="Move up" ${i === 0 ? "disabled" : ""}>↑</button>
               <button class="icon-btn" data-down title="Move down" ${i === t.sections.length - 1 ? "disabled" : ""}>↓</button>
-              <button class="icon-btn danger" data-rm title="Remove section" ${t.sections.length === 1 ? "disabled" : ""}>✕</button></span>`}
+              <button class="icon-btn danger" data-rm title="Remove section">✕</button></span>`}
           </div>`).join("")}
       </div>
       ${locked ? "" : `<div class="add-row">
@@ -460,8 +472,8 @@
         ${[["TF", "T/F"], ["ASN", "A/S/N"], ["AD", "A–D"], ["AE", "A–E"], ["custom", "Custom"]].map(([id, n]) => `<button class="btn small" data-add="${id}">+ ${n}</button>`).join("")}
       </div>`}
       <div class="form-row first-num">
-        <label>First question number <input id="t-start" type="number" min="1" max="999" value="${L.firstNumber(t)}" ${locked ? "disabled" : ""}/></label>
-        <span class="muted small">for a test that continues another part's numbering, e.g. 19</span>
+        <label>Question numbers <input id="t-start" value="${esc(numbersText(t))}" spellcheck="false" autocomplete="off" ${locked ? "disabled" : ""}/></label>
+        <span class="muted small">the first number (e.g. 19, to continue another part's numbering), or a list to match your file (e.g. 1-10, 15, 18)</span>
       </div>
       <p id="format-summary" class="muted small"></p>
       ${!locked && !ui(t).tex && St.db.tests.some((x) => x !== t) ? `<div class="copy-format">
@@ -510,6 +522,7 @@
       t.sections = src.sections.map((x) => ({ id: St.uid(), count: x.count, type: x.type, custom: x.custom, points: x.points, key: [] }));
       t.versionCount = src.versionCount || 1;
       t.startNum = L.firstNumber(src);
+      if (src.qNums) t.qNums = src.qNums.slice(); else delete t.qNums;
       delete t.versionOrders; delete t.versionLocks; delete t.fixedQuestions; delete t.texBlocks;
       if (ui(t).undo) delete ui(t).undo;
       saveSoon(t);
@@ -518,11 +531,10 @@
     };
     const ts = $("#t-start");
     if (ts) ts.onchange = () => {
-      const n = Math.max(1, Math.min(999, parseInt(ts.value, 10) || 1));
-      ts.value = n;
-      if (n === L.firstNumber(t)) return;
-      t.startNum = n;
-      fmtChanged();
+      const before = JSON.stringify([t.startNum, t.qNums]);
+      setQuestionNumbers(t, parseNumRanges(ts.value).filter((n) => n >= 1 && n <= 999));
+      ts.value = numbersText(t);
+      if (JSON.stringify([t.startNum, t.qNums]) !== before) { fmtChanged(); renderFormat(t); }
     };
     const un = $("#unlock");
     if (un) un.onclick = () => {
@@ -646,7 +658,7 @@
     const fk = St.flatKey(t);
     const done = fk.filter(Boolean).length;
     const el = $("#key-status");
-    if (el) el.innerHTML = done === fk.length ? `<span class="good-txt">All ${fk.length} answers entered ✓</span>` : `${done} of ${fk.length} answers entered`;
+    if (el) el.innerHTML = !fk.length ? "" : done === fk.length ? `<span class="good-txt">All ${fk.length} answers entered ✓</span>` : `${done} of ${fk.length} answers entered`;
   }
 
   /* --- versions --- */
@@ -826,7 +838,7 @@
       if (i === 0 || q.block !== p.questions[i - 1].block) out.push([i + 1, i + 1]);
       else out[out.length - 1][1] = i + 1;
     });
-    return out.map(([a, b]) => (a === b ? `Q${qnum(t, a - 1)}` : `Q${qnum(t, a - 1)}–${qnum(t, b - 1)}`));
+    return out.map(([a, b]) => `Q${qlist(t, a - 1, b - 1)}`);
   }
 
   /* --- Upload: the test as a Word or LaTeX file --- */
@@ -925,13 +937,30 @@
 
   /* Set the test's question format to the one found in the file. When the
    * file marks answers (LaTeX), those fill the key. */
+  /* The Question numbers box: the first number, or the list ("1–10, 15, 18"). */
+  function numbersText(t) {
+    if (!(t.qNums && t.qNums.length)) return String(L.firstNumber(t));
+    const n = L.questionChoices(t).length;
+    return numRanges(n ? Array.from({ length: n }, (_, i) => qnum(t, i)) : t.qNums);
+  }
+
+  /* Question numbers from a list of printed numbers: one number (or a run
+   * counting up) sets the first number; a list with gaps is kept as is. */
+  function setQuestionNumbers(t, nums) {
+    nums = [...new Set(nums.filter((n) => n >= 1 && n <= 999))].sort((a, b) => a - b);
+    const runs = nums.every((n, i) => !i || n === nums[i - 1] + 1);
+    t.startNum = nums.length ? nums[0] : 1;
+    if (nums.length > 1 && !runs) t.qNums = nums; else delete t.qNums;
+    t.updatedAt = St.now();
+  }
+
   function applyDetected(t) {
     const tex = ui(t).tex;
     const secs = detectFormat(tex);
     t.sections = secs.map((x) => ({ id: St.uid(), count: x.count, type: x.type, custom: x.custom, points: x.points != null ? x.points : 1, key: [] }));
-    // The answer sheet starts at the first chosen question's number (e.g. 19).
-    const first = tex.sel && tex.sel.length ? Math.min(...tex.sel) : 1;
-    t.startNum = first >= 1 && first <= 999 ? first : 1;
+    // The answer sheet is numbered as the chosen questions are in the file
+    // (starting at 19, say, or 1–10, 15, 18).
+    setQuestionNumbers(t, (tex.sel || []).slice().sort((a, b) => a - b));
     delete t.versionOrders; delete t.versionLocks; delete t.fixedQuestions; delete t.texBlocks;
     if (ui(t).undo) delete ui(t).undo;
     const chk = texCheck(t);
@@ -1025,7 +1054,7 @@
         const bad = items.filter((it) => it.badDirective != null);
         if (bad.length) body += `<div class="notice small">${bad.slice(0, 4).map((it) => `Couldn't read “% multigrader: ${esc(it.badDirective)}” before question ${it.num}, so it was ignored.`).join("<br>")} Use A-B … A-F, T/F, ASN, Y/N, custom followed by up to ${L.MAX_CHOICES} characters, or free response.</div>`;
         body += `<p class="small"><strong>${esc(tex.name)}</strong>: found ${items.length} numbered question${items.length === 1 ? "" : "s"} (${how}).</p>
-          <div class="form-row src-sel"><label class="grow">Multiple-choice questions for the answer sheet <span class="muted small">(numbers as in your file${free ? `; the other ${free} ${free === 1 ? "stays" : "stay"} where ${free === 1 ? "it is" : "they are"}` : ""})</span>
+          <div class="form-row src-sel"><label class="grow">Multiple-choice questions for the answer sheet <span class="muted small">(numbers as in your file${free ? `; the ${free} free-response ${free === 1 ? "stays" : "stay"} where ${free === 1 ? "it is" : "they are"}` : ""})</span>
             <input id="src-sel" value="${esc(numRanges(sel))}" placeholder="e.g. 1-8, 16-22" spellcheck="false" autocomplete="off" /></label></div>`;
         if (sel.length) {
           const det = detectFormat(tex);
@@ -1041,7 +1070,7 @@
           const runs = [];
           sel.forEach((n, i) => { const r = runs[runs.length - 1]; if (r && n === r.f2 + 1) { r.f2 = n; r.q2 = qnum(t, i); } else runs.push({ f1: n, f2: n, q1: qnum(t, i), q2: qnum(t, i) }); });
           const rng = (a, b) => (a === b ? `${a}` : `${a}–${b}`);
-          body += `<p class="muted small">Numbering on the answer sheet: ${runs.map((r) => `Q${rng(r.q1, r.q2)} = file ${rng(r.f1, r.f2)}`).join(", ")}.</p>`;
+          body += `<p class="muted small">Numbering on the answer sheet: ${runs.map((r) => `Q${rng(r.q1, r.q2)} = file ${rng(r.f1, r.f2)}`).join(", ")}.${formatLocked(t) || sel.length !== L.questionChoices(t).length ? "" : ` <button class="btn small" id="use-file-nums">Number the sheet as in the file</button>`}</p>`;
         }
         const asFound = sel.length && formatSig(detectFormat(tex)) === formatSig(t.sections);
         if (!chk.ok) body += `<div class="notice bad small">${esc(chk.error)}</div>`;
@@ -1140,6 +1169,8 @@
       }
       refreshAll(t);
     };
+    const ufn = $("#use-file-nums");
+    if (ufn) ufn.onclick = () => { setQuestionNumbers(t, ui(t).tex.sel.slice()); saveSoon(t); refreshAll(t); renderFormat(t); };
     const udu = $("#use-detected-unlock");
     if (udu) udu.onclick = () => {
       const n = St.scansFor(t).length;
@@ -1208,8 +1239,8 @@
     const fx = $("#tex-fixed");
     if (fx) fx.oninput = () => {
       const n = L.questionChoices(t).length;
-      const off = L.firstNumber(t) - 1; // typed as printed; stored from 1
-      t.fixedQuestions = [...new Set((fx.value.match(/\d+/g) || []).map((x) => Number(x) - off).filter((x) => x >= 1 && x <= n))];
+      // Typed as printed; stored from 1.
+      t.fixedQuestions = [...new Set((fx.value.match(/\d+/g) || []).map((x) => qpos(t, Number(x))).filter((x) => x >= 1 && x <= n))];
       saveSoon(t);
     };
     const vc = $("#v-count");
@@ -1226,8 +1257,8 @@
         if (verLocked(t, v)) return;
         inp.onfocus = () => rememberOrder(t, v);
         inp.oninput = () => {
-          const off = L.firstNumber(t) - 1; // typed as printed; worked with from 1
-          const nums = (inp.value.match(/\d+/g) || []).map((x) => Number(x) - off);
+          // Typed as printed; worked with from 1 (a number not on the sheet: -1).
+          const nums = (inp.value.match(/\d+/g) || []).map((x) => qpos(t, Number(x)) || -1);
           const want = Array.from({ length: r.n }, (_, i) => r.start + 1 + i);
           const missing = want.filter((x) => !nums.includes(x));
           const dup = [...new Set(nums.filter((x, i) => nums.indexOf(x) !== i))];
@@ -1237,14 +1268,14 @@
             const blocks = texBlocks(t);
             const crossing = blocks ? nums.filter((x, k) => blocks[x - 1] !== blocks[r.start + k]) : [];
             msg.innerHTML = crossing.length
-              ? `<span class="warn-txt">✓ saved, but Q${crossing.map((x) => x + off).join(", Q")} would move across a heading in your file</span>`
+              ? `<span class="warn-txt">✓ saved, but Q${crossing.map((x) => qnum(t, x - 1)).join(", Q")} would move across a heading in your file</span>`
               : `<span class="good-txt">✓</span>`;
             inp.classList.remove("invalid");
             $(".vk-list", blk).innerHTML = versionKeyText(t, v);
             saveSoon(t);
           } else {
             const parts = [];
-            const shown = (x) => x + off;
+            const shown = (x) => (x > 0 ? qnum(t, x - 1) : "?");
             if (bad.length) parts.push(`not in this section: ${bad.map(shown).join(", ")}`);
             if (dup.length) parts.push(`repeated: ${dup.map(shown).join(", ")}`);
             if (missing.length) parts.push(`missing: ${missing.slice(0, 8).map(shown).join(", ")}${missing.length > 8 ? "…" : ""}`);
