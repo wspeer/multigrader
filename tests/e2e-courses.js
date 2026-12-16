@@ -224,7 +224,7 @@ const OLD = {
   await page.evaluate((cid) => { const t = MGStore.db.tests.find((x) => x.title === "Unit 1 Test"); MGStore.setTestCourse(t, cid); MGStore.save(); }, chem);
   await page.goto(base + "/#/tests");
   await page.waitForSelector(".test-group .yr");
-  assert(/Chemistry 2025–26/.test(await groups()), "Tests page: the year after the course name: " + (await groups()));
+  assert(/^Not assigned to a course .* \| AB Calculus 2 tests: .* \| Chemistry 2025–26 1 test: Unit 1 Test$/.test(await groups()), "Tests page: courses A–Z (unassigned first), the year after the course name: " + (await groups()));
   const t1b = await page.evaluate(() => MGStore.db.tests.find((x) => x.title === "Unit 1 Test").id);
   await page.goto(base + `/#/test/${t1b}/build`);
   await page.waitForSelector("#t-course");

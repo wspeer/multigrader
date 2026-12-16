@@ -285,7 +285,9 @@
     const groups = [];
     const none = tests.filter((t) => !St.testCourse(t));
     if (none.length) groups.push({ html: "Not assigned to a course", tests: none, none: true });
-    for (const c of St.sortedCourses()) {
+    // Courses A–Z (the same name in several years: newest first).
+    const az = St.sortedCourses().slice().sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" }));
+    for (const c of az) {
       const ts = tests.filter((t) => St.testCourse(t) === c);
       if (ts.length) groups.push({ html: courseHTML(c), tests: ts });
     }

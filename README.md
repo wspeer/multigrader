@@ -68,7 +68,7 @@ stored in your browser on your device.
    not shown once a test file is uploaded)
    copies its sections, points and number of versions; the key stays empty.
    **Duplicate** on the Tests page copies a whole test, key included. The
-   Tests page lists tests under each course (with a count), tests not yet
+   Tests page lists tests under each course, A–Z (with a count), tests not yet
    assigned to a course first. **Archive** takes a test you're done with off
    the list (under **Archived tests** at the bottom, with **Restore**); its
    results stay and its sheets still scan.
