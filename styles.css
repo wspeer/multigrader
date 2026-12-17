@@ -311,6 +311,9 @@ details.help li { margin: 4px 0; }
 .key-row.all .kmode { background: #fdf0e1; border-color: #f0c98f; color: var(--warn); }
 .key-row.all .kb.on { background: #b9640a; border-color: #b9640a; }
 .ver-block { border-top: 1px solid var(--line); padding: 12px 0 8px; }
+/* A test uploaded as a PDF: versions greyed out, with the reason. */
+#versions-card.off h2 { color: var(--muted); }
+#versions-card.off .ver-body { opacity: 0.45; filter: grayscale(1); pointer-events: none; user-select: none; }
 .ver-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
 .ver-head strong { margin-right: 6px; }
 .ver-sec { display: flex; align-items: center; gap: 10px; margin: 6px 0; flex-wrap: wrap; }

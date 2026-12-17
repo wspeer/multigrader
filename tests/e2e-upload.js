@@ -408,9 +408,35 @@ async function makeTestPdf(scan, keyed) {
   await page.waitForFunction(() => /as found in the file/.test(document.querySelector("#upload-card").textContent), null, { timeout: 60000 });
   assert((await secs()) === "2TF,3AD,2AE", "PDF: 2 × True/False, 3 × A–D, 2 × A–E");
   assert((await page.inputValue("#src-sel")) === "1–5, 7–8", "PDF: the free-response question (6) is left out");
-  await page.selectOption("#v-count", "2");
+  // Versions are greyed out, with the reason, for a test uploaded as a PDF.
+  const verState = () => page.evaluate(() => { const c = document.querySelector("#versions-card"); return { off: c.classList.contains("off"), inert: !!c.querySelector(".ver-body[inert]"), note: (c.querySelector(".ver-pdf") || {}).textContent || "", n: MGLayout.versionLabels(MGStore.db.tests[0]).length }; });
+  let vs = await verState();
+  assert(vs.off && vs.inert && /Versions aren't available for a test uploaded as a PDF/.test(vs.note) && /Word \(\.docx\) or LaTeX \(\.tex\)/.test(vs.note), "PDF: the Versions card is greyed out, saying to upload the Word or LaTeX file");
+  assert(!(await page.$("[data-texdl]")), "PDF: no reordered download");
+  await page.reload();
+  await page.waitForFunction(() => /quiz\.pdf/.test(document.querySelector("#upload-card").textContent), null, { timeout: 15000 });
+  vs = await verState();
+  assert(vs.off && vs.inert && (await page.inputValue("#src-sel")) === "1–5, 7–8", "after reloading: the PDF is still shown (not read again) and Versions stay greyed out");
+  page.once("dialog", (d) => d.accept());
+  await page.click("#src-remove");
+  await page.waitForFunction(() => !document.querySelector("#versions-card").classList.contains("off"));
+  assert(!(await page.$("#versions-card .ver-pdf")) && !(await page.$("#versions-card [inert]")), "removing the PDF turns Versions back on");
+  // a test with versions set up (nothing printed): uploading a PDF turns them off
+  await page.selectOption("#v-count", "3");
+  await page.waitForSelector(".ver-block[data-v='C']");
+  await page.setInputFiles("#tex-in", { name: "quiz.pdf", mimeType: "application/pdf", buffer: Buffer.from(pdfB64, "base64") });
+  await page.waitForFunction(() => document.querySelector("#versions-card").classList.contains("off"), null, { timeout: 60000 });
+  vs = await verState();
+  assert(vs.n === 1 && !(await page.$(".ver-block")) && /Versions are turned off: a PDF can't be rearranged/.test(await page.textContent("#toast")), "uploading a PDF to a test with versions: back to 1 version, and the toast says why");
+  // with sheets printed in 2 versions, a PDF keeps them (so the sheets scan), shown greyed out
+  await page.evaluate(() => { const t = MGStore.db.tests[0]; t.versionCount = 2; t.sheets = [{ code: 1, studentId: null, classId: null, printedAt: "x" }]; t.nextSheet = 2; MGStore.save(); });
+  await page.reload();
   await page.waitForSelector(".ver-block[data-v='B']");
-  assert(!(await page.$("[data-texdl]")) && /can't make reordered copies of it/.test(await card()), "PDF: no reordered download; the card says to upload the Word or LaTeX file");
+  await page.waitForFunction(() => document.querySelector("#versions-card").classList.contains("off"), null, { timeout: 15000 });
+  vs = await verState();
+  assert(vs.n === 2 && vs.inert && /set up before the PDF and are kept/.test(vs.note), "printed with versions: they're kept, greyed out, and the note says why");
+  if (process.argv[2]) await (await page.$("#versions-card")).screenshot({ path: path.join(process.argv[2], "versions-pdf.png") });
+  await page.evaluate(`window.__makeTestPdf = ${makeTestPdf.toString()}`);
 
 
   // ---- a PDF answer key: highlighted answers and "Answer B" lines fill the key ----

@@ -187,8 +187,12 @@ takes your test (Version A) as `.docx`, `.tex` or `.pdf`:
   Larger pictures count as lines of their own, so a screenshot question with
   its number inside is still found. A scanned PDF (no text) is read with the
   bundled text recognition, which is slower and less exact, so check the list.
-  A PDF can't be rearranged, so it sets up the format only; reordered copies
-  for versions need the Word or LaTeX file.
+  A PDF can't be reliably rearranged, so it sets up the format only: the
+  **Versions** card is greyed out with a reminder to upload the Word or LaTeX
+  file instead, and uploading a PDF to a test with versions sets it back to
+  one (unless sheets were already printed in versions; those are kept, so
+  they still scan). The text read from the PDF is kept on this device, so it
+  isn't read again after reloading.
 - **✕ Remove uploaded file** (beside the upload button) takes the file off the
   test and, after asking, clears the question format, answer key and version
   orders it set up, so you can start over. If answer sheets were already

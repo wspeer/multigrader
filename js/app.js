@@ -475,7 +475,7 @@
       </div>`}
       <div class="form-row first-num">
         <label>Question numbers <input id="t-start" value="${esc(numbersText(t))}" spellcheck="false" autocomplete="off" ${locked ? "disabled" : ""}/></label>
-        <span class="muted small">the first number (e.g. 19, to continue another part's numbering), or a list to match your file (e.g. 1-10, 15, 18)</span>
+        <span class="muted small">the first number if all questions are sequential, or a custom list (e.g. 3-10, 15, 18)</span>
       </div>
       <p id="format-summary" class="muted small"></p>
       ${!locked && !ui(t).tex && St.db.tests.some((x) => x !== t) ? `<div class="copy-format">
@@ -1000,24 +1000,34 @@
   const canSetFormat = (t) => !formatLocked(t) && !St.flatKey(t).some(Boolean) && !(t.versionOrders && Object.keys(t.versionOrders).length);
 
   /* The uploaded Word or LaTeX file is kept on this device (with the test's
-   * scanned images), so versions can be downloaded after leaving the page. */
+   * scanned images), so versions can be downloaded after leaving the page.
+   * For a PDF, the text read from it is kept (so it isn't read again, which
+   * for a scanned PDF is slow): it sets up the format, and turns versions off. */
   const fileKey = (t) => "file:" + t.id;
   function rememberFile(t, tex, f) {
-    if (tex.kind === "pdf") { // used for the format only
-      if (t.srcFile) { St.deleteImage(fileKey(t)); delete t.srcFile; saveSoon(t); }
+    if (tex.kind === "pdf") {
+      const lines = tex.doc.kids.map((k) => ({ text: k.text, pic: k.pic, hl: k.hl }));
+      St.putImage(fileKey(t), new Blob([JSON.stringify(lines)], { type: "application/json" })).catch(() => {});
+      t.srcFile = { name: tex.name, sel: tex.sel, kind: "pdf", ocr: !!tex.ocr, hasText: !!tex.hasText };
+      saveSoon(t);
       return;
     }
     St.putImage(fileKey(t), f).catch(() => {});
     t.srcFile = { name: tex.name, sel: tex.sel };
     saveSoon(t);
   }
+  // The test file is a PDF (so no reordered copies, and no versions).
+  const isPdfTest = (t) => (ui(t).tex ? ui(t).tex.kind === "pdf" : !!(t.srcFile && t.srcFile.kind === "pdf"));
   async function restoreFile(t) {
     if (ui(t).tex || !t.srcFile) return;
     const blob = await St.getImage(fileKey(t)).catch(() => null);
     if (!blob || ui(t).tex) return;
     let tex;
     try {
-      if (/\.docx$/i.test(t.srcFile.name)) {
+      if (t.srcFile.kind === "pdf") {
+        const doc = MGPdfRead.toDoc(JSON.parse(await blob.text()));
+        tex = { kind: "pdf", name: t.srcFile.name, doc, found: MGDocx.findItems(doc), ocr: t.srcFile.ocr, hasText: t.srcFile.hasText };
+      } else if (/\.docx$/i.test(t.srcFile.name)) {
         const doc = await MGDocx.open(await blob.arrayBuffer());
         tex = { kind: "docx", name: t.srcFile.name, doc, found: MGDocx.findItems(doc) };
       } else {
@@ -1144,10 +1154,19 @@
       tex.sel = guessSel(srcItems(tex), auto ? null : L.questionChoices(t).length);
       srcParse(tex);
       rememberFile(t, tex, f);
+      // A PDF can't be rearranged, so a test made from one has no versions.
+      let verOff = "";
+      if (tex.kind === "pdf" && L.versionLabels(t).length > 1 && !formatLocked(t)) {
+        t.versionCount = 1;
+        saveSoon(t);
+        updateRanges(t);
+        verOff = " Versions are turned off: a PDF can't be rearranged.";
+      }
       if (auto && tex.parsed.questions.length) {
         const r = applyDetected(t);
-        toast(`Question format set from the file: ${fmtText(r.secs)}.`);
+        toast(`Question format set from the file: ${fmtText(r.secs)}.${verOff}`);
       } else {
+        if (verOff) toast(verOff.trim());
         const chk2 = texCheck(t);
         if (chk2 && chk2.ok) { t.texBlocks = tex.parsed.questions.map((q) => q.block); fillKeyBlanks(t, chk2); saveSoon(t); }
       }
@@ -1223,15 +1242,20 @@
     const labels = L.versionLabels(t);
     const locked = formatLocked(t);
     const ranges = sectionRanges(t);
+    const pdf = isPdfTest(t);
+    el.classList.toggle("off", pdf);
     el.innerHTML = `
       <h2>Versions (new question order, same answer choices)</h2>
+      ${pdf ? `<div class="notice ver-pdf"><strong>Versions aren't available for a test uploaded as a PDF.</strong> MultiGrader can't reliably rearrange the questions in a PDF, so it can't make a reordered copy for each version.
+        To make versions, upload your test as a Word (<code>.docx</code>) or LaTeX (<code>.tex</code>) file above instead.${labels.length > 1 ? " The versions below were set up before the PDF and are kept, so the printed sheets still scan." : ""}</div>` : ""}
+      <div class="ver-body" ${pdf ? "inert" : ""}>
       <div class="form-row">
         <label>Number of versions <span class="muted small">(locked once answer sheets are printed)</span>
           <select id="v-count" ${locked ? "disabled" : ""}>${L.VERSION_LABELS.map((l, i) => `<option value="${i + 1}" ${labels.length === i + 1 ? "selected" : ""}>${i === 0 ? "1 (no versions)" : `${i + 1} (A–${l})`}</option>`).join("")}</select>
         </label>
       </div>
       ${labels.length < 2 ? `<p class="muted small">Same questions, different order. Each sheet gets a VERSION row for students to bubble, each sheet is graded with its version's key, and results and item analysis use Version A's question numbers.</p>` : `
-      ${ui(t).tex && ui(t).tex.kind !== "pdf" ? "" : `<p class="muted small">To get a reordered copy of your test file for each version, upload the Word or LaTeX file above.</p>`}
+      ${pdf || ui(t).tex ? "" : `<p class="muted small">To get a reordered copy of your test file for each version, upload the Word or LaTeX file above.</p>`}
       <div class="form-row tex-fixed">
         <label class="grow">(Optional) Keep these questions in the same position when shuffling
           <input id="tex-fixed" value="${esc((t.fixedQuestions || []).map((x) => qnum(t, x - 1)).join(" "))}" placeholder="e.g. 12 13 14" inputmode="numeric" /></label>
@@ -1261,7 +1285,8 @@
           }).join("")}
           <div class="ver-key small"><span class="muted">Version ${v} key:</span> <span class="vk-list">${versionKeyText(t, v)}</span></div>
         </div>`;
-      }).join("")}`}`;
+      }).join("")}`}
+      </div>`;
 
     const fx = $("#tex-fixed");
     if (fx) fx.oninput = () => {
