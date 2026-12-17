@@ -1102,7 +1102,7 @@
     }
     el.innerHTML = `
       <h2>Upload your Word, LaTeX or PDF file here</h2>
-      <p class="muted small">Optional. Upload your test (Version A) as a Word (<code>.docx</code>), LaTeX (<code>.tex</code>) or PDF file, and MultiGrader sets up the question format from its multiple-choice questions (leaving out free-response questions). You can still modify the format below. Scroll down past Answer Key to generate new versions with questions in a different order.</p>
+      <p class="muted small">Optional. Upload your test (Version A) as a Word (<code>.docx</code>), LaTeX (<code>.tex</code>) or PDF file, and MultiGrader sets up the question format from its multiple-choice questions (leaving out free-response questions). You can still modify the format below. For Word or LaTeX files, scroll down past Answer Key to generate new versions with questions in a different order.</p>
       <div class="drop-zone" id="src-drop">
         <label class="btn" for="tex-in">${tex ? "Upload a different file…" : "Upload your test (.docx, .tex or .pdf)…"}</label>
         <span class="muted small">or drag and drop the file here</span>
