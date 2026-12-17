@@ -177,6 +177,12 @@
       try { g = await pageGraphics(L, page, vp); } catch (e) { /* optional */ }
       for (const b of g.pics) items.push({ x: b.x, y: b.y, w: b.w, h: 12, str: "", pic: true });
       const lines = pageLines(items, vp.width);
+      // A picture line knows its page and box (to read it with OCR if needed).
+      for (const l of lines) {
+        if (!l.pic) continue;
+        const b = g.pics.slice().sort((a, c) => Math.abs(a.y - l.y) - Math.abs(c.y - l.y))[0];
+        if (b) { l.pg = p - 1; l.box = b; }
+      }
       // A line inside a highlight box is highlighted (a marked answer).
       for (const l of lines) {
         const mid = l.y + (l.h || 10) / 2;
@@ -211,7 +217,55 @@
     for (const pg of pages) for (const k of new Set(pg.lines.filter((l) => edge(pg, l)).map((l) => key(pg, l)))) seen[k] = (seen[k] || 0) + 1;
     const lines = [];
     for (const pg of pages) for (const l of pg.lines) if (!(pages.length >= 3 && edge(pg, l) && seen[key(pg, l)] >= Math.ceil(pages.length * 0.6))) lines.push(l);
-    return { pages: pdf.numPages, lines, ocr, chars };
+    return { pages: pdf.numPages, lines, ocr, chars, pdfPages: pages };
+  }
+
+  /* Questions pasted in as pictures (a screenshot under a typed "1.)"): the
+   * text has the number but not the answer choices. A question with a
+   * picture and no choices of its own gets its pictures read with OCR, and
+   * the lines read are added after the picture. */
+  async function readPictures(r, onProgress) {
+    if (r.ocr || !root.MGOcr || !root.MGOcr.readLines || !root.MGDocx) return false;
+    const doc = toDoc(r.lines);
+    const found = root.MGDocx.findItems(doc);
+    const todo = [];
+    for (const it of found.items) {
+      if (it.choices >= 2) continue;
+      for (let j = it.start; j < it.bodyEnd; j++) if (r.lines[j].pic && r.lines[j].box) todo.push(j);
+    }
+    if (!todo.length) return false;
+    const renders = {};
+    const add = {};
+    for (let n = 0; n < todo.length; n++) {
+      const l = r.lines[todo[n]];
+      const pg = r.pdfPages[l.pg];
+      const S = 4; // screenshots in a PDF are often small: read them larger
+      if (!renders[l.pg]) {
+        const vp = pg.page.getViewport({ scale: S });
+        const c = document.createElement("canvas");
+        c.width = Math.round(vp.width); c.height = Math.round(vp.height);
+        const ctx = c.getContext("2d");
+        ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, c.width, c.height);
+        await pg.page.render({ canvasContext: ctx, viewport: vp }).promise;
+        renders[l.pg] = c;
+      }
+      const b = l.box, pad = 4;
+      const x0 = Math.max(0, Math.floor((b.x - pad) * S)), y0 = Math.max(0, Math.floor((b.y - pad) * S));
+      const w = Math.min(renders[l.pg].width - x0, Math.ceil((b.w + 2 * pad) * S)), h = Math.min(renders[l.pg].height - y0, Math.ceil((b.h + 2 * pad) * S));
+      if (w < 20 || h < 20) continue;
+      const crop = document.createElement("canvas");
+      crop.width = w; crop.height = h;
+      crop.getContext("2d").drawImage(renders[l.pg], x0, y0, w, h, 0, 0, w, h);
+      let got = [];
+      try {
+        got = await root.MGOcr.readLines(crop, (label, f) => onProgress && onProgress(`Reading question pictures with text recognition (${n + 1} of ${todo.length})…`, (n + (f || 0)) / todo.length), { psm: "6" });
+      } catch (e) { continue; }
+      add[todo[n]] = got.filter((g) => g.text.trim()).map((g) => ({ text: g.text, pic: false, ocr: true, x: b.x + g.bbox.x0 / S, y: b.y + g.bbox.y0 / S, h: (g.bbox.y1 - g.bbox.y0) / S }));
+    }
+    const out = [];
+    r.lines.forEach((l, j) => { out.push(l); if (add[j]) out.push(...add[j]); });
+    r.lines = out;
+    return Object.values(add).some((a) => a.length);
   }
 
   /* Lines as the paragraphs MGDocx.findItems reads. */
@@ -219,14 +273,15 @@
     const esc = (t) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
     const kids = lines.map((l) => {
       const xml = "<w:p>" + l.text.split("\t").map((part, i) => (i ? "<w:r><w:tab/></w:r>" : "") + (part ? `<w:r><w:t xml:space="preserve">${esc(part)}</w:t></w:r>` : "")).join("") + (l.pic ? "<w:r><w:drawing/></w:r>" : "") + "</w:p>";
-      return { kind: "p", xml, text: l.text, pic: !!l.pic, hl: !!l.hl, hasContent: !!l.text.trim() || !!l.pic, breakOnly: false, sect: false, leadBreak: false, trailBreak: false, pbBefore: false, leadN: 0, trailN: 0 };
+      return { kind: "p", xml, text: l.text, pic: !!l.pic, hl: !!l.hl, ocr: !!l.ocr, hasContent: !!l.text.trim() || !!l.pic, breakOnly: false, sect: false, leadBreak: false, trailBreak: false, pbBefore: false, leadN: 0, trailN: 0 };
     });
     return { kids, docXml: "", entries: [], extra: [], fmt: () => undefined, nums: {}, absStart: {}, restart: {} };
   }
 
   async function open(buf, onProgress) {
     const r = await readLines(buf, onProgress);
-    return { doc: toDoc(r.lines), ocr: r.ocr, pages: r.pages, hasText: r.lines.some((l) => l.text.trim()) };
+    const picOcr = await readPictures(r, onProgress);
+    return { doc: toDoc(r.lines), ocr: r.ocr, picOcr, pages: r.pages, hasText: r.lines.some((l) => l.text.trim()) };
   }
 
   root.MGPdfRead = { open, readLines, toDoc, _internal: { pageLines, splitColumns } };

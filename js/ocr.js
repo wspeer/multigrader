@@ -112,15 +112,17 @@
    * Read a page image (a canvas) into lines of text with their boxes, in
    * reading order. Used for scanned PDFs.
    */
-  async function readLines(canvas, onProgress) {
+  async function readLines(canvas, onProgress, opts) {
     progressCb = (m) => {
       if (!onProgress) return;
       onProgress(m.status === "recognizing text" ? "Reading…" : "Loading text recognition (first time only)…", m.progress || 0);
     };
     const w = await getWorker();
-    await w.setParameters({ tessedit_char_whitelist: "", tessedit_pageseg_mode: "3" });
+    // A picture of one question reads best as a single block of text (6).
+    await w.setParameters({ tessedit_char_whitelist: "", tessedit_pageseg_mode: (opts && opts.psm) || "3" });
     const { data } = await w.recognize(canvas, {}, { blocks: true, text: true });
     progressCb = null;
+    if (opts && opts.psm) await w.setParameters({ tessedit_pageseg_mode: "3" });
     const out = [];
     for (const b of data.blocks || []) for (const p of b.paragraphs || []) for (const l of p.lines || []) out.push({ text: (l.words || []).map((wd) => wd.text).join(" "), bbox: l.bbox });
     return out;

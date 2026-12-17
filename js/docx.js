@@ -285,7 +285,7 @@
     if (letters.length >= 6 && letters === letters.toUpperCase() && !/^\(?[a-fA-F][.)]/.test(t)) return true;
     return false;
   };
-  const ESSAY_RE = /essay|show (?:all |your )*work|free[- ]response|open[- ]response|short answer|long answer|constructed response/i;
+  const ESSAY_RE = /essay|show (?:all |your )*work|free[- ]res?p?onse|open[- ]response|short answer|long answer|constructed response/i;
   const MC_RE = /multiple[- ]choice|circle (?:the |your )?(?:best |correct )?answers?|choose the|bubble/i;
   const TF_RE = /\btrue\s*(?:or|\/|-|,)\s*false\b/i;
   const ASN_RE = /\balways\b[\s\S]{0,40}\bsometimes\b[\s\S]{0,40}\bnever\b/i;
@@ -465,6 +465,7 @@
   function countChoices(doc, ks) {
     const seen = new Set();
     const lists = {};
+    let ocr = false;
     for (const k of ks) {
       // An item of a lettered Word list is the next letter of that list
       // ("151.800 days   b) 95.994 days" with Word supplying the "a)").
@@ -477,15 +478,21 @@
       // some PDFs); "a." needs a space after it. Further along a line, "b." only
       // counts on a line of choices (one starting with a choice), so the "f."
       // ending "…the graph of the function f. Which…" isn't a sixth choice.
-      const row = /^\s*(?:\(?[a-fA-F]\)|[a-fA-F]\.(?=\s|$))/.test(k.text);
-      for (const m of k.text.matchAll(/(?:^|\s)(?:\(([a-fA-F])\)|([a-fA-F])\)|([a-fA-F])\.(?=\s|$))/g)) {
-        if (m[3] && m.index > 0 && !row && k.text.slice(0, m.index).trim()) continue;
+      // Text read from a picture: "©" is how "(C)" usually comes out.
+      const text = k.ocr ? k.text.replace(/©\)?/g, "(C)") : k.text;
+      if (k.ocr) ocr = true;
+      const row = /^\s*(?:\(?[a-fA-F]\)|[a-fA-F]\.(?=\s|$))/.test(text);
+      for (const m of text.matchAll(/(?:^|\s)(?:\(([a-fA-F])\)|([a-fA-F])\)|([a-fA-F])\.(?=\s|$))/g)) {
+        if (m[3] && m.index > 0 && !row && text.slice(0, m.index).trim()) continue;
         seen.add((m[1] || m[2] || m[3]).toLowerCase());
       }
       if (k.numId && /letter/i.test(doc.fmt(k.numId, k.ilvl) || "")) lists[k.numId + "/" + k.ilvl] = (lists[k.numId + "/" + k.ilvl] || 0) + 1;
     }
     let n = 0;
     while (seen.has("abcdef"[n])) n++;
+    // Text recognition misses a label now and then: three or more letters
+    // starting at A ("A, B, C, E") go up to the last one.
+    if (ocr && seen.has("a") && seen.size >= 3) n = Math.max(n, ..."abcdef".split("").map((c, i) => (seen.has(c) ? i + 1 : 0)));
     return Math.max(n, ...Object.values(lists), 0);
   }
 
@@ -503,7 +510,7 @@
       if (m) items.push(m[1].trim());
     }
     if (items.length < 2) return false;
-    return items.every((t) => t.length >= 20 && (TASK_RE.test(t) || /\?\s*$/.test(t)));
+    return items.every((t) => t.length >= 20 && (TASK_RE.test(t) || /\?/.test(t) || /^for (?:what|which)\b/i.test(t)));
   }
 
   /* Pick which numbered questions are on the answer sheet, given how many the

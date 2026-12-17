@@ -1008,7 +1008,7 @@
     if (tex.kind === "pdf") {
       const lines = tex.doc.kids.map((k) => ({ text: k.text, pic: k.pic, hl: k.hl }));
       St.putImage(fileKey(t), new Blob([JSON.stringify(lines)], { type: "application/json" })).catch(() => {});
-      t.srcFile = { name: tex.name, sel: tex.sel, kind: "pdf", ocr: !!tex.ocr, hasText: !!tex.hasText };
+      t.srcFile = { name: tex.name, sel: tex.sel, kind: "pdf", ocr: !!tex.ocr, picOcr: !!tex.picOcr, hasText: !!tex.hasText };
       saveSoon(t);
       return;
     }
@@ -1026,7 +1026,7 @@
     try {
       if (t.srcFile.kind === "pdf") {
         const doc = MGPdfRead.toDoc(JSON.parse(await blob.text()));
-        tex = { kind: "pdf", name: t.srcFile.name, doc, found: MGDocx.findItems(doc), ocr: t.srcFile.ocr, hasText: t.srcFile.hasText };
+        tex = { kind: "pdf", name: t.srcFile.name, doc, found: MGDocx.findItems(doc), ocr: t.srcFile.ocr, picOcr: t.srcFile.picOcr, hasText: t.srcFile.hasText };
       } else if (/\.docx$/i.test(t.srcFile.name)) {
         const doc = await MGDocx.open(await blob.arrayBuffer());
         tex = { kind: "docx", name: t.srcFile.name, doc, found: MGDocx.findItems(doc) };
@@ -1057,7 +1057,8 @@
     if (tex) {
       const p = tex.parsed;
       const items = p.items || [];
-      const how = tex.kind === "pdf" ? (tex.ocr ? "read from the page images with text recognition; check the list" : "question numbers in the PDF")
+      const how = tex.kind === "pdf" ? (tex.ocr ? "read from the page images with text recognition; check the list"
+        : tex.picOcr ? "question numbers in the PDF; questions pasted in as pictures were read with text recognition, so check the list" : "question numbers in the PDF")
         : { exam: "exam class \\question", enumerate: "numbered list \\item", auto: "Word's automatic numbering", typed: "typed question numbers" }[p.mode] || "";
       if (!items.length) body += `<div class="notice bad small"><strong>${esc(tex.name)}</strong>: ${esc(tex.kind === "pdf" ? (tex.hasText ? "No numbered questions found in the PDF. MultiGrader looks for questions numbered 1. 2. 3. at the start of a line." : "No text could be read from this PDF.") : p.error || "No questions found.")}</div>`;
       else {
@@ -1128,7 +1129,7 @@
         $("#src-drop", el).after(status);
         try {
           const o = await MGPdfRead.open(await f.arrayBuffer(), (label, frac) => { status.textContent = `${label}${frac ? ` ${Math.round(frac * 100)}%` : ""}`; });
-          tex = { kind: "pdf", name: f.name, doc: o.doc, found: MGDocx.findItems(o.doc), ocr: o.ocr, hasText: o.hasText };
+          tex = { kind: "pdf", name: f.name, doc: o.doc, found: MGDocx.findItems(o.doc), ocr: o.ocr, picOcr: o.picOcr, hasText: o.hasText };
         } catch (e) {
           status.remove();
           alert("Couldn't read that PDF: " + e.message);

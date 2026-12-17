@@ -88,6 +88,40 @@ async function makeTestPdf(scan, keyed) {
   return btoa(bin);
 }
 
+// A test whose multiple-choice questions are pasted in as pictures: typed
+// "1.)" numbers, each followed by a screenshot holding the question and its
+// choices; then a misspelled "FREE RESONSE" heading and a typed question
+// with parts.
+async function makePicturePdf() {
+  const shot = async (q, choices) => {
+    const c = document.createElement("canvas"); c.width = 1400; c.height = 210;
+    const x = c.getContext("2d"); x.fillStyle = "#fff"; x.fillRect(0, 0, c.width, c.height);
+    x.fillStyle = "#000"; x.font = "34px Times New Roman, serif";
+    x.fillText(q, 20, 60);
+    choices.forEach((ch, i) => x.fillText(`(${"ABCDE"[i]})  ${ch}`, 20 + i * 270, 160));
+    return new Uint8Array(await (await new Promise((r) => c.toBlob(r, "image/jpeg", 0.92))).arrayBuffer());
+  };
+  const qs = [["What is the derivative of x squared at x = 3?", ["3", "6", "9", "12", "0"]],
+    ["Which value of k makes the function continuous?", ["1", "2", "3", "4", "5"]],
+    ["Evaluate the limit of (x - 1)/(x - 1) as x approaches 1.", ["0", "1", "2", "-1", "none"]]];
+  const ops = [{ t: "text", x: 18, y: 14, size: 4.5, text: "Midyear Exam    Non-Calculator Section", bold: true }];
+  let y = 26;
+  for (const [i, [q, ch]] of qs.entries()) {
+    ops.push({ t: "text", x: 18, y, size: 4.2, text: `${i + 1}.)` });
+    ops.push({ t: "image", x: 20, y: y + 3, w: 150, h: 22.5, jpeg: await shot(q, ch) });
+    y += 40;
+  }
+  ops.push({ t: "text", x: 80, y, size: 4.5, text: "FREE RESONSE", bold: true });
+  y += 10;
+  ops.push({ t: "text", x: 18, y, size: 4.2, text: "4.) The graph of f'(x) is given below." });
+  ops.push({ t: "text", x: 24, y: y + 30, size: 4.2, text: "a) For what values of x is f(x) increasing? Briefly explain how you got your answer." });
+  ops.push({ t: "text", x: 24, y: y + 50, size: 4.2, text: "b) Identify the x-values of all relative maximums and minimums of f(x), and explain why." });
+  const b = new Uint8Array(await (await MGPdf.sheetsToPDF([ops], { title: "pictures" })).arrayBuffer());
+  let bin = "";
+  for (let i = 0; i < b.length; i += 0x8000) bin += String.fromCharCode(...b.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+
 (async () => {
   const srv = await serve();
   const base = `http://localhost:${srv.address().port}`;
@@ -438,6 +472,16 @@ async function makeTestPdf(scan, keyed) {
   if (process.argv[2]) await (await page.$("#versions-card")).screenshot({ path: path.join(process.argv[2], "versions-pdf.png") });
   await page.evaluate(`window.__makeTestPdf = ${makeTestPdf.toString()}`);
 
+
+  // ---- a PDF whose questions are pictures: the pictures are read with OCR ----
+  await page.evaluate(`window.__makePicturePdf = ${makePicturePdf.toString()}`);
+  const picB64 = await page.evaluate(() => window.__makePicturePdf());
+  await newTest();
+  await page.setInputFiles("#tex-in", { name: "pictures.pdf", mimeType: "application/pdf", buffer: Buffer.from(picB64, "base64") });
+  await page.waitForFunction(() => /as found in the file/.test(document.querySelector("#upload-card").textContent), null, { timeout: 120000 });
+  assert((await secs()) === "3AE" && (await page.inputValue("#src-sel")) === "1–3", "questions pasted in as pictures: their choices are read (3 × A–E); the question with parts a) b) under “FREE RESONSE” is left out");
+  assert(/questions pasted in as pictures were read with text recognition, so check the list/.test(await card()), "the card says the pictures were read with text recognition");
+  await page.evaluate(`window.__makeTestPdf = ${makeTestPdf.toString()}`);
 
   // ---- a PDF answer key: highlighted answers and "Answer B" lines fill the key ----
   const keyB64 = await page.evaluate(() => window.__makeTestPdf(false, true));

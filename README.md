@@ -187,6 +187,9 @@ takes your test (Version A) as `.docx`, `.tex` or `.pdf`:
   Larger pictures count as lines of their own, so a screenshot question with
   its number inside is still found. A scanned PDF (no text) is read with the
   bundled text recognition, which is slower and less exact, so check the list.
+  A question pasted in as a picture (a screenshot under a typed "1.)", with
+  its choices inside the picture) has that picture read with text
+  recognition too, so its (A)–(E) are found; the upload card then says so.
   A PDF can't be reliably rearranged, so it sets up the format only: the
   **Versions** card is greyed out with a reminder to upload the Word or LaTeX
   file instead, and uploading a PDF to a test with versions sets it back to
