@@ -118,7 +118,7 @@
     const mul = (m, n) => [m[0] * n[0] + m[2] * n[1], m[1] * n[0] + m[3] * n[1], m[0] * n[2] + m[2] * n[3], m[1] * n[2] + m[3] * n[3], m[0] * n[4] + m[2] * n[5] + m[4], m[1] * n[4] + m[3] * n[5] + m[5]];
     let ctm = [1, 0, 0, 1, 0, 0], fill = null, path = null;
     const stack = [];
-    const pics = [], marks = [];
+    const pics = [], marks = [], imgs = [];
     const boxOf = (pts) => {
       const vs = pts.map(([u, v]) => vp.convertToViewportPoint(ctm[0] * u + ctm[2] * v + ctm[4], ctm[1] * u + ctm[3] * v + ctm[5]));
       const xs = vs.map((p) => p[0]), ys = vs.map((p) => p[1]);
@@ -148,9 +148,12 @@
         const box = boxOf([[0, 0], [1, 0], [0, 1], [1, 1]]);
         // Big enough to be a figure or a screenshot (not an inline symbol).
         if (box.w > 72 && box.h > 54) pics.push(box);
+        // Any picture with room for a line of text (a row of answer choices
+        // pasted in under a graph), for reading with OCR.
+        if (box.w > 30 && box.h > 8) imgs.push(box);
       }
     }
-    return { pics, marks };
+    return { pics, marks, imgs };
   }
 
   /* ---------- the PDF → lines ---------- */
@@ -173,12 +176,13 @@
         items.push({ x, y: y - h * 0.8, w: it.width, h, str: it.str });
         chars += it.str.trim().length;
       }
-      let g = { pics: [], marks: [] };
+      let g = { pics: [], marks: [], imgs: [] };
       try { g = await pageGraphics(L, page, vp); } catch (e) { /* optional */ }
       for (const b of g.pics) items.push({ x: b.x, y: b.y, w: b.w, h: 12, str: "", pic: true });
       const lines = pageLines(items, vp.width);
-      // A picture line knows its page and box (to read it with OCR if needed).
+      // Each line knows its page; a picture line its box (to read it with OCR).
       for (const l of lines) {
+        l.pg = p - 1;
         if (!l.pic) continue;
         const b = g.pics.slice().sort((a, c) => Math.abs(a.y - l.y) - Math.abs(c.y - l.y))[0];
         if (b) { l.pg = p - 1; l.box = b; }
@@ -188,7 +192,7 @@
         const mid = l.y + (l.h || 10) / 2;
         if (l.text.trim() && g.marks.some((m) => mid >= m.y - 1 && mid <= m.y + m.h + 1 && l.x <= m.x + m.w && (l.x2 || l.x) >= m.x)) l.hl = true;
       }
-      pages.push({ page, vp, items, lines, height: vp.height });
+      pages.push({ page, vp, items, lines, height: vp.height, imgs: g.imgs });
     }
     let ocr = false;
     // No text at all: a scanned test. Read it with OCR.
@@ -222,48 +226,65 @@
 
   /* Questions pasted in as pictures (a screenshot under a typed "1.)"): the
    * text has the number but not the answer choices. A question with a
-   * picture and no choices of its own gets its pictures read with OCR, and
-   * the lines read are added after the picture. */
+   * picture and no choices of its own gets the pictures between its number
+   * and the next question read with OCR (a graph, and its choices perhaps
+   * pasted in as a separate strip), and the lines read are added after its
+   * first picture. */
+  const LABELS = (t) => new Set([...t.matchAll(/(?:^|\s)[(\[{]?([A-Ea-e©])[)\]}.]/g)].map((m) => (m[1] === "©" ? "c" : m[1].toLowerCase()))).size;
   async function readPictures(r, onProgress) {
     if (r.ocr || !root.MGOcr || !root.MGOcr.readLines || !root.MGDocx) return false;
-    const doc = toDoc(r.lines);
-    const found = root.MGDocx.findItems(doc);
+    const L = r.lines;
+    const found = root.MGDocx.findItems(toDoc(L));
     const todo = [];
-    for (const it of found.items) {
-      if (it.choices >= 2) continue;
-      for (let j = it.start; j < it.bodyEnd; j++) if (r.lines[j].pic && r.lines[j].box) todo.push(j);
-    }
+    found.items.forEach((it, n) => {
+      if (it.choices >= 2) return;
+      let j0 = -1;
+      for (let j = it.start; j < it.bodyEnd; j++) if (L[j].pic && L[j].box) { j0 = j; break; }
+      if (j0 < 0) return;
+      const pg = L[j0].pg, top = L[it.start].pg === pg ? L[it.start].y : 0;
+      const nx = found.items[n + 1] && L[found.items[n + 1].start];
+      const bottom = nx && nx.pg === pg ? nx.y : r.pdfPages[pg].height;
+      const imgs = (r.pdfPages[pg].imgs || []).filter((b) => b.y + b.h / 2 >= top - 2 && b.y + b.h / 2 <= bottom + 2);
+      if (!imgs.length) return;
+      const x = Math.min(...imgs.map((b) => b.x)), y = Math.min(...imgs.map((b) => b.y));
+      todo.push({ j0, pg, box: { x, y, w: Math.max(...imgs.map((b) => b.x + b.w)) - x, h: Math.max(...imgs.map((b) => b.y + b.h)) - y } });
+    });
     if (!todo.length) return false;
     const renders = {};
     const add = {};
+    const S = 4; // screenshots in a PDF are often small: read them larger
     for (let n = 0; n < todo.length; n++) {
-      const l = r.lines[todo[n]];
-      const pg = r.pdfPages[l.pg];
-      const S = 4; // screenshots in a PDF are often small: read them larger
-      if (!renders[l.pg]) {
+      const { j0, pg: p, box: b } = todo[n];
+      const pg = r.pdfPages[p];
+      if (!renders[p]) {
         const vp = pg.page.getViewport({ scale: S });
         const c = document.createElement("canvas");
         c.width = Math.round(vp.width); c.height = Math.round(vp.height);
         const ctx = c.getContext("2d");
         ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, c.width, c.height);
         await pg.page.render({ canvasContext: ctx, viewport: vp }).promise;
-        renders[l.pg] = c;
+        renders[p] = c;
       }
-      const b = l.box, pad = 4;
+      const pad = 4;
       const x0 = Math.max(0, Math.floor((b.x - pad) * S)), y0 = Math.max(0, Math.floor((b.y - pad) * S));
-      const w = Math.min(renders[l.pg].width - x0, Math.ceil((b.w + 2 * pad) * S)), h = Math.min(renders[l.pg].height - y0, Math.ceil((b.h + 2 * pad) * S));
+      const w = Math.min(renders[p].width - x0, Math.ceil((b.w + 2 * pad) * S)), h = Math.min(renders[p].height - y0, Math.ceil((b.h + 2 * pad) * S));
       if (w < 20 || h < 20) continue;
       const crop = document.createElement("canvas");
       crop.width = w; crop.height = h;
-      crop.getContext("2d").drawImage(renders[l.pg], x0, y0, w, h, 0, 0, w, h);
-      let got = [];
+      crop.getContext("2d").drawImage(renders[p], x0, y0, w, h, 0, 0, w, h);
+      const prog = (label, f) => onProgress && onProgress(`Reading question pictures with text recognition (${n + 1} of ${todo.length})…`, (n + (f || 0)) / todo.length);
+      const asLines = (got) => got.filter((g) => g.text.trim()).map((g) => ({ text: g.text, pic: false, ocr: true, pg: p, x: b.x + g.bbox.x0 / S, y: b.y + g.bbox.y0 / S, h: (g.bbox.y1 - g.bbox.y0) / S }));
+      let lines = [];
       try {
-        got = await root.MGOcr.readLines(crop, (label, f) => onProgress && onProgress(`Reading question pictures with text recognition (${n + 1} of ${todo.length})…`, (n + (f || 0)) / todo.length), { psm: "6" });
+        // As a block of text first; if that finds few choice labels (they
+        // label a row of tables or graphs, say), also as scattered text.
+        lines = asLines(await root.MGOcr.readLines(crop, prog, { psm: "6" }));
+        if (LABELS(lines.map((l) => l.text).join(" ")) < 3) lines.push(...asLines(await root.MGOcr.readLines(crop, prog, { psm: "11" })));
       } catch (e) { continue; }
-      add[todo[n]] = got.filter((g) => g.text.trim()).map((g) => ({ text: g.text, pic: false, ocr: true, x: b.x + g.bbox.x0 / S, y: b.y + g.bbox.y0 / S, h: (g.bbox.y1 - g.bbox.y0) / S }));
+      add[j0] = lines;
     }
     const out = [];
-    r.lines.forEach((l, j) => { out.push(l); if (add[j]) out.push(...add[j]); });
+    L.forEach((l, j) => { out.push(l); if (add[j]) out.push(...add[j]); });
     r.lines = out;
     return Object.values(add).some((a) => a.length);
   }

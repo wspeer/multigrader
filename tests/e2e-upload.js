@@ -111,9 +111,24 @@ async function makePicturePdf() {
     ops.push({ t: "image", x: 20, y: y + 3, w: 150, h: 22.5, jpeg: await shot(q, ch) });
     y += 40;
   }
+  // 4: a graph with its question, and the choices pasted in under it as a
+  // separate thin strip (too short to count as a picture on its own).
+  const graph = document.createElement("canvas"); graph.width = 1400; graph.height = 420;
+  const gx = graph.getContext("2d"); gx.fillStyle = "#fff"; gx.fillRect(0, 0, 1400, 420);
+  gx.strokeStyle = "#000"; gx.lineWidth = 3; gx.beginPath(); gx.moveTo(300, 200); gx.lineTo(1100, 200); gx.moveTo(700, 20); gx.lineTo(700, 300);
+  gx.moveTo(400, 280); gx.lineTo(600, 60); gx.lineTo(900, 260); gx.stroke();
+  gx.fillStyle = "#000"; gx.font = "34px Times New Roman, serif"; gx.fillText("The graph of f' is shown above. The function f has a local minimum when x =", 20, 390);
+  const strip = document.createElement("canvas"); strip.width = 1400; strip.height = 70;
+  const sx = strip.getContext("2d"); sx.fillStyle = "#fff"; sx.fillRect(0, 0, 1400, 70); sx.fillStyle = "#000"; sx.font = "34px Times New Roman, serif";
+  ["-3", "-1", "1", "3", "4"].forEach((ch, i) => sx.fillText(`(${"ABCDE"[i]})  ${ch}`, 20 + i * 270, 48));
+  const jpg = async (c) => new Uint8Array(await (await new Promise((r) => c.toBlob(r, "image/jpeg", 0.92))).arrayBuffer());
+  ops.push({ t: "text", x: 18, y, size: 4.2, text: "4.)" });
+  ops.push({ t: "image", x: 20, y: y + 3, w: 150, h: 45, jpeg: await jpg(graph) });
+  ops.push({ t: "image", x: 20, y: y + 50, w: 150, h: 7.5, jpeg: await jpg(strip) });
+  y += 68;
   ops.push({ t: "text", x: 80, y, size: 4.5, text: "FREE RESONSE", bold: true });
   y += 10;
-  ops.push({ t: "text", x: 18, y, size: 4.2, text: "4.) The graph of f'(x) is given below." });
+  ops.push({ t: "text", x: 18, y, size: 4.2, text: "5.) The graph of f'(x) is given below." });
   ops.push({ t: "text", x: 24, y: y + 30, size: 4.2, text: "a) For what values of x is f(x) increasing? Briefly explain how you got your answer." });
   ops.push({ t: "text", x: 24, y: y + 50, size: 4.2, text: "b) Identify the x-values of all relative maximums and minimums of f(x), and explain why." });
   const b = new Uint8Array(await (await MGPdf.sheetsToPDF([ops], { title: "pictures" })).arrayBuffer());
@@ -479,7 +494,7 @@ async function makePicturePdf() {
   await newTest();
   await page.setInputFiles("#tex-in", { name: "pictures.pdf", mimeType: "application/pdf", buffer: Buffer.from(picB64, "base64") });
   await page.waitForFunction(() => /as found in the file/.test(document.querySelector("#upload-card").textContent), null, { timeout: 120000 });
-  assert((await secs()) === "3AE" && (await page.inputValue("#src-sel")) === "1–3", "questions pasted in as pictures: their choices are read (3 × A–E); the question with parts a) b) under “FREE RESONSE” is left out");
+  assert((await secs()) === "4AE" && (await page.inputValue("#src-sel")) === "1–4", "questions pasted in as pictures: their choices are read, including choices pasted as a separate strip under a graph (4 × A–E); the question with parts a) b) under “FREE RESONSE” is left out (" + (await secs()) + ")");
   assert(/questions pasted in as pictures were read with text recognition, so check the list/.test(await card()), "the card says the pictures were read with text recognition");
   await page.evaluate(`window.__makeTestPdf = ${makeTestPdf.toString()}`);
 
