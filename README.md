@@ -125,7 +125,7 @@ Click **MultiGrader** (or its icon) at the top left to go back to the Tests page
      copies only the section shown.
    - **Download individual results (CSV/Excel)**: one row per student with
      their score and every answer. It opens in Excel (accented names included).
-   - **Download item analysis (CSV)** and **Download item analysis (PDF)**: per
+   - **Download item analysis (CSV/Excel)** and **Download item analysis (PDF)**: per
      question, the key, the percent correct and how many chose each answer,
      left blank or marked more than one. The PDF is a printable table with
      low-scoring questions shaded. Both follow the section (and version)

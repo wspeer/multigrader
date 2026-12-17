@@ -374,7 +374,7 @@ function assert(cond, msg) { if (!cond) { throw new Error("ASSERT: " + msg); } c
   // The MultiGrader name goes to the Tests page.
   await page.click(".brand");
   await page.waitForFunction(() => location.hash === "#/tests");
-  assert(!!(await page.$("#new-test")), "clicking MultiGrader goes to the Tests page");
+  assert(!!(await page.waitForSelector("#new-test", { timeout: 5000 }).catch(() => null)), "clicking MultiGrader goes to the Tests page");
   await page.goBack();
   await page.waitForSelector(".items tbody tr");
   await page.evaluate(() => { delete MGStore.db.tests[0].startNum; MGStore.save(); });
@@ -435,6 +435,22 @@ function assert(cond, msg) { if (!cond) { throw new Error("ASSERT: " + msg); } c
   await page.evaluate((id) => { MGStore.deleteTest(MGStore.getTest(id)); }, extraId);
   await page.goto(base + `/#/test/${testId}/results`);
   await page.waitForSelector(".items tbody tr");
+
+  // ---- the five results buttons stay on one line at any width ----
+  for (const w of [1440, 1280, 1024, 800, 600, 390, 320]) {
+    await page.setViewportSize({ width: w, height: 900 });
+    const r = await page.$eval(".results-actions", (row) => {
+      const bs = [...row.querySelectorAll(".btn")].map((b) => b.getBoundingClientRect());
+      const rr = row.getBoundingClientRect();
+      return { n: bs.length, tops: new Set(bs.map((b) => Math.round(b.top))).size, inside: bs.every((b) => b.left >= rr.left - 1 && b.right <= rr.right + 1), clipped: [...row.querySelectorAll(".btn")].some((b) => b.scrollWidth > b.clientWidth + 1),
+        page: row.scrollWidth <= row.clientWidth + 1, oneLineLabels: bs.every((b) => b.height < 40), h: Math.max(...bs.map((b) => b.height)),
+        natural: [...row.querySelectorAll(".btn")].reduce((a, b) => { b.style.whiteSpace = "nowrap"; b.style.flexShrink = "0"; const x = a + b.getBoundingClientRect().width; b.style.whiteSpace = b.style.flexShrink = ""; return x; }, 0) + 24, avail: rr.width };
+    });
+    assert(r.n === 5 && r.tops === 1 && r.inside && r.page && !r.clipped, `width ${w}: all 5 results buttons on one line, inside the page (${JSON.stringify(r)})`);
+    if (w >= 1280) assert(r.oneLineLabels, `width ${w}: every button label on a single line (${r.h}px)`);
+    if (SHOTS && [1280, 800, 390].includes(w)) await page.screenshot({ path: path.join(SHOTS, `results-buttons-${w}.png`), clip: { x: 0, y: 0, width: w, height: 330 } });
+  }
+  await page.setViewportSize({ width: 1280, height: 900 });
 
   // ---- hide student scores (for showing the page to the class) ----
   const nItems = (await page.$$(".items tbody tr")).length;

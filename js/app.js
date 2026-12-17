@@ -1558,14 +1558,15 @@
 
     main.innerHTML = `
       ${testHeader(t, "results")}
-      <div class="results-top">
+      ${fclasses.length > 1 || hasV ? `<div class="results-top">
         ${fclasses.length > 1 ? `<div class="class-pick" role="group" aria-label="Section"><span class="class-pick-l">Section</span>${[{ id: "", label: "All sections" }].concat(fclasses.map((c) => ({ id: c.id, label: secName(c) }))).map((c) => `<button type="button" class="btn small ${filter === c.id ? "primary" : ""}" data-rcls="${c.id}" aria-pressed="${filter === c.id}">${esc(c.label)}</button>`).join("")}</div>` : ""}
         ${hasV ? `<label>Version <select id="r-vfilter"><option value="">All versions</option>${vlabels.map((v) => `<option value="${v}" ${vfilter === v ? "selected" : ""}>Version ${v}</option>`).join("")}</select></label>` : ""}
-        <div class="spacer"></div>
+      </div>` : ""}
+      <div class="results-actions">
         <button class="btn primary" id="r-hide" aria-pressed="${hide}" title="${hide ? "Show the student list, individual scores, high and low again" : "Hide the student list, individual scores, high and low, so you can show this page to the class"}">${hide ? "Show individual scores" : "Hide individual scores"}</button>
         ${hide ? "" : `<button class="btn" id="r-graded" ${graded.length ? "" : "disabled"} title="One graded copy per student to hand back: their own scanned sheet with the correct answers circled, ✓/✗ and their score">⬇ Graded copies of all bubble sheets (PDF)</button>
-        <button class="btn" id="r-csv" ${graded.length ? "" : "disabled"} title="Each student's score and answers, one row per sheet, for a spreadsheet">Download individual results (CSV/Excel)</button>`}
-        <button class="btn" id="r-ia-csv" ${graded.length ? "" : "disabled"} title="Per question: the key, percent correct, and how many chose each answer (no names)">Download item analysis (CSV)</button>
+        <button class="btn" id="r-csv" ${graded.length ? "" : "disabled"} title="Each student's score and answers, one row per sheet, for a spreadsheet">Download individual results (CSV/<wbr>Excel)</button>`}
+        <button class="btn" id="r-ia-csv" ${graded.length ? "" : "disabled"} title="Per question: the key, percent correct, and how many chose each answer (no names)">Download item analysis (CSV/<wbr>Excel)</button>
         <button class="btn" id="r-ia-pdf" ${graded.length ? "" : "disabled"} title="The item analysis table as a printable PDF (no names)">Download item analysis (PDF)</button>
       </div>
       ${leftOut ? `<p class="muted small">${leftOut} blank sheet${leftOut === 1 ? " isn't" : "s aren't"} matched to a student, so ${leftOut === 1 ? "it's" : "they're"} not in any section and left out here. Choose <strong>All sections</strong> to match ${leftOut === 1 ? "it" : "them"}.</p>` : ""}

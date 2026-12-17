@@ -180,6 +180,18 @@ details.help li { margin: 4px 0; }
 
 /* ---------- results ---------- */
 .results-top { display: flex; align-items: flex-end; gap: 12px; margin-bottom: 14px; flex-wrap: wrap; }
+/* The results buttons stay on one line: each keeps its natural width while
+ * there's room and shrinks (its label wrapping inside it) when there isn't. */
+.results-actions { display: flex; flex-wrap: nowrap; justify-content: flex-end; align-items: stretch; gap: 6px; margin-bottom: 14px; }
+.results-actions .btn { flex: 0 1 auto; min-width: 0; white-space: normal; text-align: center; line-height: 1.25; padding: 7px 9px; font-size: 0.8rem; }
+@media (max-width: 640px) {
+  .results-actions { gap: 5px; }
+  .results-actions .btn { flex: 1 1 0; padding: 6px 3px; font-size: 0.68rem; hyphens: auto; overflow-wrap: anywhere; }
+}
+@media (max-width: 380px) {
+  .results-actions { gap: 3px; }
+  .results-actions .btn { padding: 5px 2px; font-size: 0.62rem; border-radius: 7px; }
+}
 .stats { display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; margin-bottom: 16px; }
 .stats.class-view { grid-template-columns: repeat(3, 1fr); }
 .stat { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px; box-shadow: var(--shadow); }
