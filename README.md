@@ -189,6 +189,14 @@ takes your test (Version A) as `.docx`, `.tex` or `.pdf`:
   bundled text recognition, which is slower and less exact, so check the list.
   A PDF can't be rearranged, so it sets up the format only; reordered copies
   for versions need the Word or LaTeX file.
+- **✕ Remove uploaded file** (beside the upload button) takes the file off the
+  test and, after asking, clears the question format, answer key and version
+  orders it set up, so you can start over. If answer sheets were already
+  printed, only the file is removed: the format and key stay so those sheets
+  still scan. (Uploading a different file also replaces the old one.)
+- A letter with a period counts as a choice ("a. 5") only at the start of a
+  line or on a line of choices, so "…the graph of the function f. Which…"
+  doesn't add an F.
 
 ### Versions
 

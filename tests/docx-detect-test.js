@@ -41,8 +41,12 @@ const body = [
   Q("A can has a volume of 250 cubic cm."),
   P("a) What radius makes the cost of the can as small as possible?"),
   P("b) What is the height of that can, rounded to three decimals?"),
+  // 25: "…the function f. Which…" in the question isn't a sixth choice "f."
+  Q("The figure above shows the graph of the function f. Which of the following statements are true?"),
+  P("I. f is continuous at x = 2"), P("II. f is defined at x = 2"), P("III. the limit exists at x = 2"),
+  P("(A) II only"), P("(B) III only"), P("(C) I and II only"), P("(D) II and III only"), P("(E) I, II, and III"),
   P("Part III: Free Response"),
-  // 25: under a free-response heading, short lettered items are parts, not choices
+  // 26: under a free-response heading, short lettered items are parts, not choices
   Q("Simplify each expression."),
   P("a) 2x+3x\tb) x(x+1)\tc) (x+1)^2\td) 4x/2x"),
   P("THE END"),
@@ -56,7 +60,7 @@ function assert(cond, msg) { if (!cond) { console.error("FAIL " + msg); process.
   const f = D.findItems(doc);
   const got = f.items.map((it) => `${it.num}:${it.mc ? "MC" + it.choices : "free"}`).join(" ");
   console.log("  " + got);
-  assert(f.items.map((it) => it.num).join() === "19,20,21,22,23,24,25", "questions 19–25 found");
+  assert(f.items.map((it) => it.num).join() === "19,20,21,22,23,24,25,26", "questions 19–26 found");
   const by = Object.fromEntries(f.items.map((it) => [it.num, it]));
   assert(by[19].mc && by[19].choices === 5, "19: a choice lettered by Word counts (5 choices), multiple choice despite instructions mentioning free response");
   assert(by[20].mc && by[20].choices === 5, "20: typed choices, multiple choice");
@@ -64,7 +68,8 @@ function assert(cond, msg) { if (!cond) { console.error("FAIL " + msg); process.
   assert(!by[22].mc, "22: no choices, free response");
   assert(by[23].mc, "23: five choices after a free-response question: multiple choice");
   assert(!by[24].mc && by[24].parts === 2, "24: parts that ask questions: free response");
-  assert(!by[25].mc, "25: under “Part III: Free Response”: free response");
-  assert(D.guessSelection(f.items, 3).join() === "19,20,23", "the answer sheet gets 19, 20 and 23");
+  assert(by[25].mc && by[25].choices === 5, "25: “…the function f. Which…” isn't a sixth choice: 5 choices (A–E)");
+  assert(!by[26].mc, "26: under “Part III: Free Response”: free response");
+  assert(D.guessSelection(f.items, 4).join() === "19,20,23,25", "the answer sheet gets 19, 20, 23 and 25");
   console.log("\nWord question-type detection passed");
 })().catch((e) => { console.error(e); process.exit(1); });

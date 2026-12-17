@@ -1096,6 +1096,7 @@
       <div class="drop-zone" id="src-drop">
         <label class="btn" for="tex-in">${tex ? "Upload a different file…" : "Upload your test (.docx, .tex or .pdf)…"}</label>
         <span class="muted small">or drag and drop the file here</span>
+        ${tex ? `<button type="button" class="btn ghost danger" id="src-remove" title="Remove ${esc(tex.name)} from this test${formatLocked(t) ? "" : " and clear the question format and answer key it set up"}">✕ Remove uploaded file</button>` : ""}
         <input type="file" id="tex-in" accept=".tex,.docx,.pdf,text/x-tex,application/x-tex,text/plain,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document" class="visually-hidden" />
       </div>
       ${body}`;
@@ -1170,6 +1171,30 @@
         if (chk2 && chk2.ok) { t.texBlocks = tex.parsed.questions.map((q) => q.block); fillKeyBlanks(t, chk2); saveSoon(t); }
       }
       refreshAll(t);
+    };
+    // Removing the file also clears the question format and key it set up,
+    // unless sheets were printed (then the format must stay so they scan).
+    const rmf = $("#src-remove");
+    if (rmf) rmf.onclick = () => {
+      const name = ui(t).tex.name;
+      const locked = formatLocked(t);
+      const hasFmt = t.sections.length > 0;
+      if (!confirm(locked ? `Remove ${name} from this test?\n\nAnswer sheets were already printed, so the question format and answer key stay as they are (or those sheets wouldn't scan).`
+        : `Remove ${name} from this test?${hasFmt ? "\n\nThe question format and answer key are cleared too, so you can start again or upload another file." : ""}`)) return;
+      delete ui(t).tex;
+      if (ui(t).undo) delete ui(t).undo;
+      St.deleteImage(fileKey(t));
+      delete t.srcFile;
+      if (!locked) {
+        t.sections = [];
+        setQuestionNumbers(t, []);
+        delete t.versionOrders; delete t.versionLocks; delete t.fixedQuestions; delete t.texBlocks;
+      }
+      saveSoon(t);
+      track("file-removed");
+      refreshAll(t);
+      renderFormat(t);
+      toast(locked ? `Removed ${name}. The question format and key are unchanged.` : `Removed ${name}${hasFmt ? " and cleared the question format" : ""}.`);
     };
     const ufn = $("#use-file-nums");
     if (ufn) ufn.onclick = () => { setQuestionNumbers(t, ui(t).tex.sel.slice()); saveSoon(t); refreshAll(t); renderFormat(t); };

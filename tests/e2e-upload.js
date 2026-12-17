@@ -277,6 +277,37 @@ async function makeTestPdf(scan, keyed) {
   const [dlD] = await Promise.all([page.waitForEvent("download"), page.click(".ver-block[data-v='D'] [data-texdl]")]);
   assert(dlD.suggestedFilename() === "parts-version-D.tex", "Version D downloads: " + dlD.suggestedFilename());
 
+  // ---- removing the uploaded file clears the question format it set up ----
+  assert(/Remove uploaded file/.test(await card()), "with a file uploaded: a Remove uploaded file button");
+  let rmMsg = "";
+  page.once("dialog", (d) => { rmMsg = d.message(); d.dismiss(); });
+  await page.click("#src-remove");
+  assert(/Remove parts\.tex/.test(rmMsg) && /question format and answer key are cleared/.test(rmMsg) && /parts\.tex/.test(await card()) && (await secs()) !== "", "Remove asks first; Cancel keeps the file and format");
+  page.once("dialog", (d) => d.accept());
+  await page.click("#src-remove");
+  await page.waitForFunction(() => !/parts\.tex/.test(document.querySelector("#upload-card").textContent));
+  const afterRm = await page.evaluate(() => { const t = MGStore.db.tests[0]; return { n: t.sections.length, src: !!t.srcFile, orders: !!t.versionOrders, start: MGLayout.firstNumber(t), qNums: !!t.qNums }; });
+  assert(afterRm.n === 0 && !afterRm.src && !afterRm.orders && afterRm.start === 1 && !afterRm.qNums, "after removing: no question format, no stored file, no version orders (" + JSON.stringify(afterRm) + ")");
+  assert(/Upload your test \(\.docx, \.tex or \.pdf\)/.test(await card()) && !(await page.$("#src-remove")) && (await page.$$(".sec-row")).length === 0, "the upload card is back to its start, and the Question format card is empty");
+  assert(/Removed parts\.tex and cleared the question format/.test(await page.textContent("#toast")), "toast says what happened");
+  await page.reload();
+  await page.waitForSelector("#tex-in", { state: "attached" });
+  await page.waitForTimeout(500);
+  assert(!/parts\.tex/.test(await card()), "after reloading, the removed file stays gone");
+  // a new file can then set the format up again
+  await page.setInputFiles("#tex-in", { name: "parts.tex", mimeType: "text/x-tex", buffer: Buffer.from(PARTS_TEX) });
+  await page.waitForFunction(() => /as found in the file/.test(document.querySelector("#upload-card").textContent));
+  assert((await secs()) !== "", "uploading again sets up the format again");
+  // with sheets printed, removing the file keeps the format (so they still scan)
+  await page.evaluate(() => { const t = MGStore.db.tests[0]; t.sheets = [{ code: 1, studentId: null, classId: null, printedAt: "x" }]; t.nextSheet = 2; MGStore.save(); });
+  await page.reload();
+  await page.waitForSelector("#src-remove", { timeout: 15000 });
+  const lockedSecs = await secs();
+  page.once("dialog", (d) => { rmMsg = d.message(); d.accept(); });
+  await page.click("#src-remove");
+  await page.waitForFunction(() => !/parts\.tex/.test(document.querySelector("#upload-card").textContent));
+  assert(/already printed/.test(rmMsg) && (await secs()) === lockedSecs && !(await page.evaluate(() => !!MGStore.db.tests[0].srcFile)), "printed test: the file is removed, the format stays");
+
   // ---- numbering that starts at 19: from the file, or typed in ----
   const START_TEX = String.raw`\documentclass{exam}
 \begin{document}

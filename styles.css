@@ -331,6 +331,7 @@ details.help li { margin: 4px 0; }
 .upload-card .notice { margin: 8px 0; }
 .upload-card .drop-zone { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 8px 0; padding: 14px 16px; border: 2px dashed #c5cfdd; border-radius: 10px; background: #fafbfd; }
 .upload-card.drag { outline: 2px solid var(--brand); }
+.upload-card #src-remove { margin-left: auto; }
 .upload-card.drag .drop-zone { border-color: var(--brand); background: var(--brand-soft); }
 .ver-head { flex-wrap: wrap; }
 .ver-head .spacer { flex: 1; }

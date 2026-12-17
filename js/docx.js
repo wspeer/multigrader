@@ -474,8 +474,14 @@
         if (letter) seen.add(letter);
       }
       // "a)" and "(a)" may run straight into an equation (no space after, as in
-      // some PDFs); "a." needs a space after it.
-      for (const m of k.text.matchAll(/(?:^|\s)(?:\(([a-fA-F])\)|([a-fA-F])\)|([a-fA-F])\.(?=\s|$))/g)) seen.add((m[1] || m[2] || m[3]).toLowerCase());
+      // some PDFs); "a." needs a space after it. Further along a line, "b." only
+      // counts on a line of choices (one starting with a choice), so the "f."
+      // ending "…the graph of the function f. Which…" isn't a sixth choice.
+      const row = /^\s*(?:\(?[a-fA-F]\)|[a-fA-F]\.(?=\s|$))/.test(k.text);
+      for (const m of k.text.matchAll(/(?:^|\s)(?:\(([a-fA-F])\)|([a-fA-F])\)|([a-fA-F])\.(?=\s|$))/g)) {
+        if (m[3] && m.index > 0 && !row && k.text.slice(0, m.index).trim()) continue;
+        seen.add((m[1] || m[2] || m[3]).toLowerCase());
+      }
       if (k.numId && /letter/i.test(doc.fmt(k.numId, k.ilvl) || "")) lists[k.numId + "/" + k.ilvl] = (lists[k.numId + "/" + k.ilvl] || 0) + 1;
     }
     let n = 0;
