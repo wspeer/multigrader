@@ -6,6 +6,8 @@ for every student**, and grade them with a phone or webcam.
 No accounts, no server, no build step. It's a static web page, and everything is
 stored in your browser on your device.
 
+Click **MultiGrader** (or its icon) at the top left to go back to the Tests page.
+
 ## How it works
 
 1. **Courses.** Create a course (e.g. *AB Calculus*) and add its roster. A
@@ -121,7 +123,14 @@ stored in your browser on your device.
      alphabetical order by last name (a blank line for anyone not scanned),
      ready to paste into a spreadsheet column beside the same roster. It
      copies only the section shown.
-   - Export results as CSV.
+   - **Download individual results (CSV/Excel)**: one row per student with
+     their score and every answer. It opens in Excel (accented names included).
+   - **Download item analysis (CSV)** and **Download item analysis (PDF)**: per
+     question, the key, the percent correct and how many chose each answer,
+     left blank or marked more than one. The PDF is a printable table with
+     low-scoring questions shaded. Both follow the section (and version)
+     shown, contain no student names, and are available with individual
+     scores hidden.
    - **Delete all scans** (between Students and Item analysis) removes every scanned
      sheet of the test, after asking, e.g. after a practice run. The test,
      its key and the printed sheets stay, so the sheets can be scanned again.

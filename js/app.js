@@ -146,6 +146,8 @@
 
   function download(name, text, type) {
     const a = document.createElement("a");
+    // A CSV starts with a byte-order mark so Excel reads accents (José) correctly.
+    if (type === "text/csv" && !text.startsWith("\ufeff")) text = "\ufeff" + text;
     a.href = URL.createObjectURL(new Blob([text], { type: type || "text/plain" }));
     a.download = name;
     document.body.appendChild(a);
@@ -1537,6 +1539,22 @@
     };
     // Class view: only whole-class numbers (no names, individual scores, high or low).
     const hide = scoresHidden();
+    // Item analysis: per question, how many chose each letter, left it blank
+    // or bubbled more than one, and the percent correct (unkeyed: none).
+    const itemData = qc.map((ch, i) => {
+      const ki = St.keyInfo(fk[i]);
+      const counts = {};
+      let blank = 0, multi = 0, correct = 0;
+      for (const r of graded) {
+        const it = r.g.items[i];
+        if (!it) continue;
+        if (!it.resp) blank++;
+        else if (it.resp.length > 1 && !ki.all) multi++;
+        else for (const c of it.resp) counts[c] = (counts[c] || 0) + 1;
+        if (it.correct) correct++;
+      }
+      return { i, ch, ki, counts, blank, multi, p: fk[i] ? (100 * correct) / graded.length : NaN };
+    });
 
     main.innerHTML = `
       ${testHeader(t, "results")}
@@ -1546,7 +1564,9 @@
         <div class="spacer"></div>
         <button class="btn primary" id="r-hide" aria-pressed="${hide}" title="${hide ? "Show the student list, individual scores, high and low again" : "Hide the student list, individual scores, high and low, so you can show this page to the class"}">${hide ? "Show individual scores" : "Hide individual scores"}</button>
         ${hide ? "" : `<button class="btn" id="r-graded" ${graded.length ? "" : "disabled"} title="One graded copy per student to hand back: their own scanned sheet with the correct answers circled, ✓/✗ and their score">⬇ Graded copies of all bubble sheets (PDF)</button>
-        <button class="btn" id="r-csv" ${graded.length ? "" : "disabled"}>Export CSV</button>`}
+        <button class="btn" id="r-csv" ${graded.length ? "" : "disabled"} title="Each student's score and answers, one row per sheet, for a spreadsheet">Download individual results (CSV/Excel)</button>`}
+        <button class="btn" id="r-ia-csv" ${graded.length ? "" : "disabled"} title="Per question: the key, percent correct, and how many chose each answer (no names)">Download item analysis (CSV)</button>
+        <button class="btn" id="r-ia-pdf" ${graded.length ? "" : "disabled"} title="The item analysis table as a printable PDF (no names)">Download item analysis (PDF)</button>
       </div>
       ${leftOut ? `<p class="muted small">${leftOut} blank sheet${leftOut === 1 ? " isn't" : "s aren't"} matched to a student, so ${leftOut === 1 ? "it's" : "they're"} not in any section and left out here. Choose <strong>All sections</strong> to match ${leftOut === 1 ? "it" : "them"}.</p>` : ""}
       ${fk.some((k) => !k) ? `<div class="notice">The answer key is incomplete (${fk.filter(Boolean).length}/${fk.length}). Unkeyed questions aren't scored. <a href="#/test/${t.id}/build">Finish the key</a></div>` : ""}
@@ -1610,20 +1630,7 @@
         <div class="table-wrap"><table class="table items">
           <thead><tr><th>${sortButton("q-sort", "Q", ui(t).itemSort, "q", ["1 → last", "last → 1"], "Sort by question number: first to last, last to first, or back to question order")}</th><th>Key</th><th class="num">${sortButton("item-sort", "Correct", ui(t).itemSort, "pct", ["lowest first", "highest first"], "Sort by percent correct: lowest first, highest first, or back to question order")}</th><th>Responses</th></tr></thead>
           <tbody>${(() => {
-            const items = qc.map((ch, i) => {
-              const ki = St.keyInfo(fk[i]);
-              const counts = {};
-              let blank = 0, multi = 0, correct = 0;
-              for (const r of graded) {
-                const it = r.g.items[i];
-                if (!it) continue;
-                if (!it.resp) blank++;
-                else if (it.resp.length > 1 && !ki.all) multi++;
-                else for (const c of it.resp) counts[c] = (counts[c] || 0) + 1;
-                if (it.correct) correct++;
-              }
-              return { i, ch, ki, counts, blank, multi, p: fk[i] ? (100 * correct) / graded.length : NaN };
-            });
+            const items = itemData.slice();
             // Default: question order. Or by question number / % correct (unkeyed last).
             const st = ui(t).itemSort;
             if (st && st.col === "pct") items.sort((a, b) => (isNaN(a.p) - isNaN(b.p)) || (st.dir === 1 ? a.p - b.p : b.p - a.p) || a.i - b.i);
@@ -1763,7 +1770,47 @@
       toast(`Copied ${people.length - blanks} score${people.length - blanks === 1 ? "" : "s"}${filter ? ` for ${esc(secName(fclasses.find((c) => c.id === filter)) || "this section")}` : ""}, one per line${blanks ? ` (${blanks} blank for not scanned)` : ""}. Paste into a spreadsheet column.`);
       track("results-copy-scores");
     };
-    $("#r-csv").onclick = () => {
+    // Item analysis downloads (for the section and version shown).
+    const iaWhat = [filter ? secName(fclasses.find((c) => c.id === filter)) : "", vfilter ? `Version ${vfilter}` : ""].filter(Boolean).join(", ");
+    const iaName = (ext) => `${safeFileName(ttl(t))} item analysis${iaWhat ? " - " + safeFileName(iaWhat) : ""}.${ext}`;
+    const iaKey = (k) => { const { letters, all } = St.keyInfo(k); return letters.length > 1 ? (all ? `${letters.split("").join("+")} (all)` : letters.split("").join(" or ")) : letters; };
+    const iaCsv = $("#r-ia-csv");
+    if (iaCsv) iaCsv.onclick = () => {
+      // One column per answer letter in use (in order), then blank and multiple.
+      const letters = [];
+      for (const ch of qc) for (const c of ch) if (!letters.includes(c)) letters.push(c);
+      const lines = [["Q", "Key", "Percent correct", ...letters, "Blank", "Multiple"]];
+      for (const d of itemData) lines.push([String(qnum(t, d.i)), iaKey(fk[d.i]), isNaN(d.p) ? "" : String(Math.round(d.p * 10) / 10), ...letters.map((c) => (d.ch.includes(c) ? String(d.counts[c] || 0) : "")), String(d.blank), String(d.multi)]);
+      const csv = lines.map((l) => l.map((v) => (/[",\n]/.test(v) ? `"${String(v).replace(/"/g, '""')}"` : v)).join(",")).join("\n");
+      download(iaName("csv"), csv, "text/csv");
+      track("item-analysis-csv");
+    };
+    const iaPdf = $("#r-ia-pdf");
+    if (iaPdf) iaPdf.onclick = async () => {
+      const meanPct = graded.length ? graded.reduce((a, r) => a + r.g.pct, 0) / graded.length : NaN;
+      const lines = [
+        [course ? St.courseTitle(course) : "", fmtDate(t.date)].filter(Boolean).join(" · "),
+        `${graded.length} sheet${graded.length === 1 ? "" : "s"}${iaWhat ? ` (${iaWhat})` : ""} · mean ${pct(meanPct)}${isFinite(mean) && possible ? ` (${fmtPts(mean)}/${fmtPts(possible)})` : ""}`,
+      ].filter(Boolean);
+      const rows = itemData.map((d) => ({
+        num: qnum(t, d.i), key: iaKey(fk[d.i]) || "—", pct: pct(d.p), hard: !!fk[d.i] && d.p < 50,
+        cells: d.ch.map((c) => ({ label: c, n: d.counts[c] || 0, key: d.ki.letters.includes(c) }))
+          .concat(d.blank ? [{ label: "blank", n: d.blank }] : [], d.multi ? [{ label: "multi", n: d.multi }] : []),
+      }));
+      try {
+        const blob = await MGPdf.sheetsToPDF(itemAnalysisPages({ title: ttl(t), lines, rows, total: graded.length }), { title: `${ttl(t)} — item analysis` });
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = iaName("pdf");
+        document.body.appendChild(a);
+        a.click();
+        setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+        track("item-analysis-pdf");
+      } catch (e) {
+        alert("Couldn't make the PDF: " + e.message);
+      }
+    };
+    if ($("#r-csv")) $("#r-csv").onclick = () => {
       const quick = (k) => { const { letters, all } = St.keyInfo(k); return letters.length > 1 ? (all ? `[${letters}]` : `(${letters})`) : letters; };
       const hasForm = graded.some((r) => r.student && r.student.form);
       const head = ["Last", "First", ...(hasForm ? ["Form"] : []), "Section", ...(hasV ? ["Version"] : []), "Score", "Possible", "Percent", ...qc.map((_, i) => "Q" + qnum(t, i))];
@@ -1778,6 +1825,52 @@
       download(`${safeFileName(ttl(t))} results.csv`, csv, "text/csv");
       track("results-csv");
     };
+  }
+
+  /* The item analysis as Letter pages (shape lists for MGPdf, in mm): the
+   * question, key, percent correct and a cell per answer with its count and a
+   * bar; the key's cells green, questions under 50% correct shaded. */
+  function itemAnalysisPages({ title, lines, rows, total }) {
+    const PW = L.PAGE.w, M = 14, ROW = 6.4, TOP = 46 + 5 * Math.max(0, lines.length - 2), BOTTOM = 262, RX = 74;
+    const per = Math.floor((BOTTOM - TOP) / ROW);
+    const most = Math.max(1, ...rows.map((r) => r.cells.length));
+    const cw = Math.min(17, (PW - M - RX) / most);
+    const nPages = Math.max(1, Math.ceil(rows.length / per));
+    const pages = [];
+    for (let p = 0; p < nPages; p++) {
+      const ops = [];
+      const txt = (x, y, size, text, o = {}) => ops.push({ t: "text", x, y, size, text: String(text), ...o });
+      const top = p === 0 ? TOP : 32;
+      if (p === 0) {
+        txt(M, 20, 5.4, title, { bold: true });
+        txt(M, 26.5, 3.4, "Item analysis", { fill: "#4a5668", bold: true });
+        lines.forEach((l, k) => txt(M, 32 + k * 5, 3.1, l, { fill: "#4a5668" }));
+      } else txt(M, 20, 3.6, `${title} — item analysis (continued)`, { bold: true });
+      const hy = top - 3;
+      txt(M + 1, hy, 2.7, "Q", { bold: true, fill: "#6b7686" });
+      txt(M + 12, hy, 2.7, "KEY", { bold: true, fill: "#6b7686" });
+      txt(RX - 5, hy, 2.7, "CORRECT", { bold: true, fill: "#6b7686", anchor: "end" });
+      txt(RX, hy, 2.7, "RESPONSES", { bold: true, fill: "#6b7686" });
+      ops.push({ t: "line", pts: [[M, top - 1.2], [PW - M, top - 1.2]], stroke: "#c9d1dc", sw: 0.3 });
+      rows.slice(p * per, (p + 1) * per).forEach((r, k) => {
+        const y0 = top + k * ROW, base = y0 + ROW * 0.66;
+        if (r.hard) ops.push({ t: "rect", x: M, y: y0, w: PW - 2 * M, h: ROW, rx: 0, fill: "#fdecec" });
+        txt(M + 1, base, 3.1, r.num, { bold: true });
+        txt(M + 12, base, 3.1, r.key, { bold: true, fill: "#1a7f47" });
+        txt(RX - 5, base, 3.1, r.pct, { bold: true, anchor: "end", fill: r.hard ? "#b3261e" : "#1d2433" });
+        r.cells.forEach((c, j) => {
+          const x = RX + j * cw, w = cw - 1.2;
+          ops.push({ t: "rect", x, y: y0 + 0.8, w, h: ROW - 1.6, rx: 0.8, fill: c.key ? "#e1f3e8" : "#f1f3f6" });
+          if (total && c.n) ops.push({ t: "rect", x, y: y0 + ROW - 1.6, w: (w * c.n) / total, h: 0.8, rx: 0, fill: c.key ? "#1a9b54" : "#9fb3d9" });
+          txt(x + 1.2, base, c.label.length > 1 ? 2.5 : 2.9, `${c.label} ${c.n}`, { bold: !!c.key, fill: c.key ? "#14663a" : "#3a4556" });
+        });
+        ops.push({ t: "line", pts: [[M, y0 + ROW], [PW - M, y0 + ROW]], stroke: "#e6eaf0", sw: 0.2 });
+      });
+      if (p === nPages - 1) txt(M, Math.min(BOTTOM + 6, top + Math.min(rows.length - p * per, per) * ROW + 6), 2.6, "Correct: percent of sheets with the right answer. Green: the key. Shaded: under 50% correct.", { fill: "#6b7686" });
+      txt(PW / 2, 272, 2.5, `MultiGrader · page ${p + 1} of ${nPages}`, { anchor: "middle", fill: "#8a96a8" });
+      pages.push(ops);
+    }
+    return pages;
   }
 
   /* ---------------- review / override modal ---------------- */

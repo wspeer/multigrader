@@ -351,6 +351,32 @@ function assert(cond, msg) { if (!cond) { throw new Error("ASSERT: " + msg); } c
   const [csv19] = await Promise.all([page.waitForEvent("download"), page.click("#r-csv")]);
   const csvHead = fs.readFileSync(await csv19.path(), "utf8").split("\n")[0];
   assert(/,Q19,Q20,/.test(csvHead) && !/,Q1,/.test(csvHead), "CSV columns start at Q19");
+  assert((await page.textContent("#r-csv")).trim() === "Download individual results (CSV/Excel)", "the results CSV button: Download individual results (CSV/Excel)");
+  // Item analysis as CSV: one row per question, numbered as printed.
+  const [iaDl] = await Promise.all([page.waitForEvent("download"), page.click("#r-ia-csv")]);
+  const iaText = fs.readFileSync(await iaDl.path(), "utf8");
+  const iaLines = iaText.replace(/^\ufeff/, "").trim().split("\n");
+  const nQ = await page.evaluate(() => MGLayout.questionChoices(MGStore.db.tests[0]).length);
+  assert(iaText.startsWith("\ufeff") && /^Q,Key,Percent correct,/.test(iaLines[0]) && /,Blank,Multiple$/.test(iaLines[0]), "item analysis CSV: Q, Key, Percent correct, a column per answer, Blank, Multiple: " + iaLines[0]);
+  assert(iaLines.length === nQ + 1 && iaLines[1].startsWith("19,") && /item analysis/.test(iaDl.suggestedFilename()), `one row per question (${nQ}), starting at Q19`);
+  const iaRow = await page.$eval(".items tbody tr:first-child", (tr) => tr.textContent.replace(/\s+/g, " ").trim());
+  const csvPct = iaLines[1].split(",")[2];
+  assert(iaRow.includes(Math.round(+csvPct) + "%"), `same percent correct as on the page (${csvPct} vs ${iaRow})`);
+  // And as a PDF.
+  const [iaPdfDl] = await Promise.all([page.waitForEvent("download"), page.click("#r-ia-pdf")]);
+  const iaPdfPath = await iaPdfDl.path();
+  assert(fs.readFileSync(iaPdfPath).slice(0, 5).toString() === "%PDF-" && /item analysis\.pdf$/.test(iaPdfDl.suggestedFilename()), "item analysis PDF downloads");
+  try {
+    const iaPdfText = require("child_process").execFileSync("pdftotext", ["-layout", iaPdfPath, "-"]).toString();
+    assert(/Item analysis/.test(iaPdfText) && /CORRECT/.test(iaPdfText) && /^\s*19\s/m.test(iaPdfText) && /page 1 of 1/.test(iaPdfText), "the PDF has the table, numbered from 19");
+    if (SHOTS) require("child_process").execFileSync("pdftoppm", ["-r", "70", "-png", "-f", "1", "-l", "1", iaPdfPath, path.join(SHOTS, "item-analysis")]);
+  } catch (e) { if (e.message.startsWith("ASSERT")) throw e; console.log("  (pdftotext not available: PDF text not checked)"); }
+  // The MultiGrader name goes to the Tests page.
+  await page.click(".brand");
+  await page.waitForFunction(() => location.hash === "#/tests");
+  assert(!!(await page.$("#new-test")), "clicking MultiGrader goes to the Tests page");
+  await page.goBack();
+  await page.waitForSelector(".items tbody tr");
   await page.evaluate(() => { delete MGStore.db.tests[0].startNum; MGStore.save(); });
   await page.reload();
   await page.waitForSelector(".items tbody tr");
@@ -421,7 +447,7 @@ function assert(cond, msg) { if (!cond) { throw new Error("ASSERT: " + msg); } c
     const labels = await statLabels();
     assert(labels.includes("mean") && labels.includes("median") && !labels.includes("high") && !labels.includes("low"), "hidden: mean and median shown, high and low not (" + labels.join(", ") + ")");
     assert(!allNames.some((n) => text.includes(n)), "hidden: no student's name anywhere on the page");
-    assert(!(await page.$("[data-review]")) && !(await page.$("[data-iq]")) && !(await page.$("#r-graded")) && !(await page.$("#r-csv")), "hidden: no student list, no clickable responses, no graded copies / CSV buttons");
+    assert(!(await page.$("[data-review]")) && !(await page.$("[data-iq]")) && !(await page.$("#r-graded")) && !(await page.$("#r-csv")) && !!(await page.$("#r-ia-pdf")), "hidden: no student list, no clickable responses, no graded copies / results CSV (item analysis downloads stay: no names)");
     assert((await page.$$(".items tbody tr")).length === nItems && (await page.$$(".items .resp")).length > 0, "hidden: item analysis still shown in full");
   };
   await classView();
