@@ -108,6 +108,15 @@ Click **MultiGrader** (or its icon) at the top left to go back to the Tests page
      letter to fix anything misread. For a question marked "to check", click
      **✓ Confirm** if the scanner read it correctly, or **Confirm all as
      read**. The "to check" count then goes away.
+   - **manual entry** (a small link in the row of a student who hasn't been
+     scanned), for a lost sheet: type the student's answers in order (e.g.
+     `ABDC-A`, with `-` for a blank) or click the letters, and pick the
+     version if the test has versions. The student then counts in the scores,
+     statistics, item analysis and downloads; their row says "entered by
+     hand", with **Edit** to change the answers. Closing it with nothing
+     entered keeps nothing. If the student's printed sheet turns up and is
+     scanned, the scan replaces the typed answers. Their graded copy is drawn
+     (there's no scan to use).
    - Changing the key regrades everything.
    - **⬇ Graded copies of all bubble sheets (PDF)** makes one page per
      student to hand back instead of their marked-up sheet. It uses the

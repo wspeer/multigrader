@@ -437,7 +437,7 @@ function assert(cond, msg) { if (!cond) { throw new Error("ASSERT: " + msg); } c
   await page.waitForSelector(".items tbody tr");
 
   // ---- the five results buttons stay on one line at any width ----
-  for (const w of [1440, 1280, 1024, 800, 600, 390, 320]) {
+  for (const w of [1440, 1280, 1150, 1024, 800, 600, 390, 320]) {
     await page.setViewportSize({ width: w, height: 900 });
     const r = await page.$eval(".results-actions", (row) => {
       const bs = [...row.querySelectorAll(".btn")].map((b) => b.getBoundingClientRect());
@@ -448,7 +448,7 @@ function assert(cond, msg) { if (!cond) { throw new Error("ASSERT: " + msg); } c
     });
     assert(r.n === 5 && r.tops === 1 && r.inside && r.page && !r.clipped, `width ${w}: all 5 results buttons on one line, inside the page (${JSON.stringify(r)})`);
     if (w >= 1280) assert(r.oneLineLabels, `width ${w}: every button label on a single line (${r.h}px)`);
-    if (SHOTS && [1280, 800, 390].includes(w)) await page.screenshot({ path: path.join(SHOTS, `results-buttons-${w}.png`), clip: { x: 0, y: 0, width: w, height: 330 } });
+    if (SHOTS && [1280, 1150, 800, 390].includes(w)) await page.screenshot({ path: path.join(SHOTS, `results-buttons-${w}.png`), clip: { x: 0, y: 0, width: w, height: 330 } });
   }
   await page.setViewportSize({ width: 1280, height: 900 });
 
@@ -474,6 +474,73 @@ function assert(cond, msg) { if (!cond) { throw new Error("ASSERT: " + msg); } c
   await page.click("#r-hide");
   await page.waitForSelector("#r-graded");
   assert((await statLabels()).includes("high") && (await page.$("[data-review]")) && (await page.$("[data-iq]")) && (await page.$eval("#r-hide", (b) => b.getAttribute("aria-pressed"))) === "false", "Show individual scores brings everything back");
+
+  // ---- manual entry: a student whose sheet was lost ----
+  const zedId = await page.evaluate(() => {
+    const t = MGStore.db.tests[0], c = MGStore.testSections(t)[0];
+    const st = { id: MGStore.uid(), first: "Zed", last: "Nguyen" };
+    c.students.push(st); MGStore.save(); return st.id;
+  });
+  const nScans0 = await page.evaluate(() => MGStore.db.scans.length);
+  await page.reload();
+  await page.waitForSelector(`[data-manual='${zedId}']`);
+  assert(/Nguyen, Zed/.test(await page.$eval(`[data-manual='${zedId}']`, (b) => b.closest("tr").textContent)) && /manual entry/.test(await page.textContent(`[data-manual='${zedId}']`)), "a student not scanned has a small “manual entry” link");
+  if (SHOTS) await (await page.$("section.card:has(#name-sort) table")).screenshot({ path: path.join(SHOTS, "manual-row.png") });
+  // Opened and closed with nothing typed: nothing is kept.
+  await page.click(`[data-manual='${zedId}']`);
+  await page.waitForSelector("#m-quick");
+  assert(!(await page.$("#modal img")) && !(await page.$(".check-bar")) && /Zed Nguyen/.test(await page.textContent("#modal h2")) && /entered by hand/.test(await page.textContent("#modal")), "manual entry: the student's answer list, no picture, nothing to check");
+  assert(await page.evaluate(() => document.activeElement && document.activeElement.id === "m-quick"), "the typing box has the focus");
+  await page.click("#m-done");
+  await page.waitForSelector(`[data-manual='${zedId}']`);
+  assert((await page.evaluate(() => MGStore.db.scans.length)) === nScans0, "closed with no answers: no entry is kept");
+  // Type the answers: the key's answer for each question, one wrong.
+  const keyStr = await page.evaluate(() => MGStore.flatKey(MGStore.db.tests[0]).map((k, i) => (i === 0 ? "-" : MGStore.keyInfo(k).letters.length === 1 ? MGStore.keyInfo(k).letters : "-")).join(""));
+  await page.click(`[data-manual='${zedId}']`);
+  await page.waitForSelector("#m-quick");
+  await page.type("#m-quick", keyStr.slice(0, 6));
+  await page.fill("#m-quick", keyStr);
+  await page.dispatchEvent("#m-quick", "input");
+  const zed = await page.evaluate((id) => { const t = MGStore.db.tests[0], sc = MGStore.db.scans.find((x) => x.studentId === id); const g = MGStore.grade(t, sc); return { manual: sc.manual, resp: sc.responses.join(","), score: g.score, possible: g.possible, flags: MGStore.flagCount(sc, g) }; }, zedId);
+  assert(zed.manual && zed.resp.split(",").slice(1, 6).every(Boolean) && zed.flags === 0, "typed answers fill one question each (" + zed.resp.slice(0, 30) + "…), nothing flagged");
+  assert(/^\d/.test(await page.textContent("#modal .score-big")) && (await page.inputValue("#m-quick")) === keyStr, "the score shows while typing, and the typing box keeps what was typed");
+  if (SHOTS) await page.screenshot({ path: path.join(SHOTS, "manual-entry.png") });
+  // Click a letter for question 1.
+  await page.click(".ov-row[data-i='0'] .ob[data-c]:not([data-c=''])");
+  assert(await page.evaluate((id) => !!MGStore.db.scans.find((x) => x.studentId === id).responses[0], zedId), "clicking a letter sets that answer");
+  await page.click("#m-done");
+  await page.waitForSelector(`tr:has([data-review]) >> text=entered by hand`);
+  const zRow = await page.$eval(`[data-review]:is(:text("Edit"))`, (b) => b.closest("tr").textContent.replace(/\s+/g, " "));
+  assert(/Nguyen, Zed/.test(zRow) && /entered by hand/.test(zRow) && !(await page.$(`[data-manual='${zedId}']`)), "the student's row: score, “entered by hand”, and Edit (" + zRow.trim() + ")");
+  const box = (await page.$eval(".stats .stat", (s) => s.textContent)).replace(/\s+/g, " ");
+  assert(/1 entered by hand/.test(box), "the scanned box notes 1 entered by hand (" + box.trim() + ")");
+  const iaTotal = await page.evaluate(() => { const r = document.querySelector(".items tbody tr"); return r ? r.textContent : ""; });
+  assert(await page.evaluate((n) => MGStore.scansFor(MGStore.db.tests[0]).length === n + 1, nScans0), "the hand entry counts in the scores and item analysis");
+  // Edit again: the typed answers are there; delete the entry.
+  await page.click(`[data-review]:is(:text("Edit"))`);
+  await page.waitForSelector("#m-quick");
+  assert((await page.inputValue("#m-quick")).length >= keyStr.length - 1, "Edit shows the answers typed before");
+  page.once("dialog", (d) => d.accept());
+  await page.click("#m-del");
+  await page.waitForSelector(`[data-manual='${zedId}']`);
+  assert((await page.evaluate(() => MGStore.db.scans.length)) === nScans0, "Delete this entry: back to not scanned");
+  // A manual entry for a student with a printed sheet: scanning that sheet replaces it.
+  const replacedOk = await page.evaluate((id) => {
+    const t = MGStore.db.tests[0];
+    const sheet = MGStore.sheetFor(t, id, MGStore.testSections(t)[0].id);
+    const sc = MGStore.addManualScan(t, id);
+    sc.responses[0] = "A";
+    const n = MGStore.db.scans.length;
+    const res = MGStore.saveScan(t, { sheetCode: sheet.code, responses: sc.responses.map(() => "B"), flags: sc.responses.map(() => null), darkness: [], offsets: [], version: "" });
+    const ok = sc.sheetCode === sheet.code && res.replaced && res.scan === sc && !sc.manual && MGStore.db.scans.length === n;
+    MGStore.deleteScan(sc);
+    t.sheets = t.sheets.filter((x) => x !== sheet);
+    return ok;
+  }, zedId);
+  assert(replacedOk, "a hand entry takes the student's printed sheet code, so scanning that sheet later replaces it");
+  await page.evaluate((id) => { const c = MGStore.testSections(MGStore.db.tests[0])[0]; c.students = c.students.filter((x) => x.id !== id); MGStore.save(); }, zedId);
+  await page.reload();
+  await page.waitForSelector("#r-graded");
 
   // ---- graded copies to hand back (PDF) ----
   const [gdl] = await Promise.all([page.waitForEvent("download"), page.click("#r-graded")]);

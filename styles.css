@@ -184,7 +184,10 @@ details.help li { margin: 4px 0; }
  * there's room and shrinks (its label wrapping inside it) when there isn't. */
 .results-actions { display: flex; flex-wrap: nowrap; justify-content: flex-end; align-items: stretch; gap: 6px; margin-bottom: 14px; }
 .results-actions .btn { flex: 0 1 auto; min-width: 0; white-space: normal; text-align: center; line-height: 1.25; padding: 7px 9px; font-size: 0.8rem; }
+.results-actions .nw { white-space: nowrap; }
 @media (max-width: 640px) {
+  .results-actions .nw { white-space: normal; }
+  .results-actions .wb::after { content: "\200B"; } /* a place "(CSV/Excel)" may break */
   .results-actions { gap: 5px; }
   .results-actions .btn { flex: 1 1 0; padding: 6px 3px; font-size: 0.68rem; hyphens: auto; overflow-wrap: anywhere; }
 }
@@ -260,6 +263,11 @@ details.help li { margin: 4px 0; }
 .lg.key { border-color: var(--good); border-style: dashed; }
 .lg.flag { background: rgba(245, 166, 35, 0.4); border-color: transparent; border-radius: 3px; }
 .review-list { min-width: 0; }
+.review-body.manual { grid-template-columns: minmax(0, 1fr); max-width: 640px; }
+.m-quick { display: block; font-weight: 600; margin-bottom: 10px; }
+.m-quick input { display: block; width: 100%; margin-top: 4px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: 0.12em; text-transform: uppercase; }
+.table .manual-btn { font-size: 0.8rem; color: var(--muted); text-decoration: underline; text-decoration-color: #c5cfdd; text-underline-offset: 2px; white-space: nowrap; }
+.table .manual-btn:hover { color: var(--brand); }
 .ov-row { display: flex; align-items: center; gap: 8px; padding: 3px 6px; border-radius: 6px; }
 .ov-row.flag { background: #fff1d6; }
 .ov-row .qn { width: 26px; text-align: right; font-weight: 700; font-size: 0.85rem; }

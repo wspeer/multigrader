@@ -1616,8 +1616,8 @@
       <div class="results-actions">
         <button class="btn primary" id="r-hide" aria-pressed="${hide}" title="${hide ? "Show the student list, individual scores, high and low again" : "Hide the student list, individual scores, high and low, so you can show this page to the class"}">${hide ? "Show individual scores" : "Hide individual scores"}</button>
         ${hide ? "" : `<button class="btn" id="r-graded" ${graded.length ? "" : "disabled"} title="One graded copy per student to hand back: their own scanned sheet with the correct answers circled, ✓/✗ and their score">⬇ Graded copies of all bubble sheets (PDF)</button>
-        <button class="btn" id="r-csv" ${graded.length ? "" : "disabled"} title="Each student's score and answers, one row per sheet, for a spreadsheet">Download individual results (CSV/<wbr>Excel)</button>`}
-        <button class="btn" id="r-ia-csv" ${graded.length ? "" : "disabled"} title="Per question: the key, percent correct, and how many chose each answer (no names)">Download item analysis (CSV/<wbr>Excel)</button>
+        <button class="btn" id="r-csv" ${graded.length ? "" : "disabled"} title="Each student's score and answers, one row per sheet, for a spreadsheet"><span>Download individual results <span class="nw">(CSV/<span class="wb"></span>Excel)</span></span></button>`}
+        <button class="btn" id="r-ia-csv" ${graded.length ? "" : "disabled"} title="Per question: the key, percent correct, and how many chose each answer (no names)"><span>Download item analysis <span class="nw">(CSV/<span class="wb"></span>Excel)</span></span></button>
         <button class="btn" id="r-ia-pdf" ${graded.length ? "" : "disabled"} title="The item analysis table as a printable PDF (no names)">Download item analysis (PDF)</button>
       </div>
       ${leftOut ? `<p class="muted small">${leftOut} blank sheet${leftOut === 1 ? " isn't" : "s aren't"} matched to a student, so ${leftOut === 1 ? "it's" : "they're"} not in any section and left out here. Choose <strong>All sections</strong> to match ${leftOut === 1 ? "it" : "them"}.</p>` : ""}
@@ -1633,8 +1633,9 @@
               const notes = [];
               if (unassigned.length) notes.push(`+ ${unassigned.length} unmatched blank sheet${unassigned.length === 1 ? "" : "s"}`);
               if (extra) notes.push(`${extra} student${extra === 1 ? " has" : "s have"} 2+ sheets`);
+              const byHand = named.filter((r) => r.scan.manual).length;
               return `<div class="stat"><div class="stat-n">${studentsIn}<span class="muted">/${classSize}</span></div>
-              <div class="stat-p ${notes.length ? "warn-txt" : ""}">${notes.join("; ")}</div>
+              <div class="stat-p ${notes.length ? "warn-txt" : ""}">${notes.join("; ")}</div>${byHand ? `<div class="stat-p muted small">${byHand} entered by hand</div>` : ""}
               <div class="stat-l">students scanned</div></div>`;
             })()
           : `<div class="stat"><div class="stat-n">${graded.length}</div><div class="stat-p"></div><div class="stat-l">sheets scanned</div></div>`}
@@ -1655,8 +1656,8 @@
               <td>${esc(lastFirst(r.student))}</td>${classes.length > 1 ? `<td>${esc(secName(r.cls))}</td>` : ""}${vcol(r)}
               <td class="num">${fmtPts(r.g.score)}/${fmtPts(r.g.possible)}</td><td class="num"><strong>${pct(r.g.pct)}</strong></td>
               <td>${r.nflag ? `<span class="pill warn">${r.nflag} to check</span>` : ""}${Object.keys(r.scan.overrides || {}).length || r.scan.versionOverride ? `<span class="pill">edited</span>` : ""}</td>
-              <td class="muted small">${fmtTime(r.scan.scannedAt)}</td>
-              <td><button class="btn small" data-review="${r.scan.id}">Review</button></td></tr>` : `<tr class="unassigned">
+              <td class="muted small">${r.scan.manual ? `entered by hand · ${fmtTime(r.scan.updatedAt || r.scan.scannedAt)}` : fmtTime(r.scan.scannedAt)}</td>
+              <td>${r.scan.manual ? `<button class="btn small" data-review="${r.scan.id}" title="Change the answers typed in for this student">Edit</button>` : `<button class="btn small" data-review="${r.scan.id}">Review</button>`}</td></tr>` : `<tr class="unassigned">
               <td><em>Blank sheet #${r.scan.sheetCode}</em> → <select data-assign="${r.scan.id}"><option value="">who is this?</option>${roster.map((x) => `<option value="${x.student.id}">${esc(lastFirst(x.student))}</option>`).join("")}</select></td>${classes.length > 1 ? "<td></td>" : ""}${vcol(r)}
               <td class="num">${fmtPts(r.g.score)}/${fmtPts(r.g.possible)}</td><td class="num"><strong>${pct(r.g.pct)}</strong></td>
               <td>${r.nflag ? `<span class="pill warn">${r.nflag} to check</span>` : ""}</td>
@@ -1670,7 +1671,7 @@
               if (st && st.col === "name") list.sort((a, b) => (st.dir === 1 ? 1 : -1) * nameKey(a).localeCompare(nameKey(b)));
               return list.map(rowHTML).join("");
             })()}
-            ${missing.map((x) => `<tr class="missing"><td>${esc(lastFirst(x.student))}</td>${classes.length > 1 ? `<td>${esc(secName(x.cls))}</td>` : ""}<td colspan="${ncols - 1 - (classes.length > 1 ? 1 : 0)}" class="muted">not scanned</td></tr>`).join("")}
+            ${missing.map((x) => `<tr class="missing"><td>${esc(lastFirst(x.student))}</td>${classes.length > 1 ? `<td>${esc(secName(x.cls))}</td>` : ""}<td colspan="${ncols - 2 - (classes.length > 1 ? 1 : 0)}" class="muted">not scanned</td><td><button type="button" class="linkish small manual-btn" data-manual="${x.student.id}" title="Sheet lost? Type in ${esc(x.student.first)}'s answers so they count in the scores and item analysis">manual entry</button></td></tr>`).join("")}
           </tbody>
         </table></div>`}
       </section>
@@ -1749,6 +1750,11 @@
     const vf = $("#r-vfilter");
     if (vf) vf.onchange = () => { ui(t).vfilter = vf.value; viewResults(t); };
     $$("[data-review]").forEach((b) => (b.onclick = () => openReview(b.dataset.review, () => viewResults(t))));
+    $$("[data-manual]").forEach((b) => (b.onclick = () => {
+      const scan = St.addManualScan(t, b.dataset.manual);
+      track("manual-entry");
+      openReview(scan.id, () => viewResults(t));
+    }));
     $$("[data-assign]").forEach((s) => (s.onchange = () => {
       const scan = St.db.scans.find((x) => x.id === s.dataset.assign);
       if (!s.value) return;
@@ -1781,7 +1787,7 @@
           const blob = await St.getImage(r.scan.id);
           const bytes = blob ? await whitenScan(blob) : null;
           if (bytes && MGPdf.jpegInfo(bytes)) pages.push(L.gradedScanOps(t, { ...o, image: bytes, offsets: r.scan.offsets }));
-          else { pages.push(L.gradedSheetOps(t, o)); drawn++; }
+          else { pages.push(L.gradedSheetOps(t, o)); if (!r.scan.manual) drawn++; }
         }
         const blob = await MGPdf.sheetsToPDF(pages, { title: `${ttl(t)} — graded copies` });
         track("graded-copies-pdf");
@@ -1960,9 +1966,19 @@
     const lay = L.computeLayout(t);
     const vlabels = L.versionLabels(t);
     const hasV = vlabels.length > 1;
-    const done = () => { closeModal(); if (onDone) onDone(); };
+    // Answers typed in by hand (a lost sheet): no picture, nothing to check.
+    const manual = !!scan.manual;
+    const done = () => {
+      // A hand entry left with no answers isn't kept.
+      if (manual && St.db.scans.includes(scan) && !scan.responses.some(Boolean)) St.deleteScan(scan);
+      closeModal();
+      if (onDone) onDone();
+    };
     const FLAG_TEXT = { multiple: "two bubbles filled", erasure: "possible erasure", faint: "very light mark", unclear: "hard to read", blank: "left blank" };
 
+    // The typed answers, one character per question (* for several letters).
+    const quickText = () => scan.responses.map((r) => (r.length > 1 ? "*" : r || "-")).join("").replace(/-+$/, "");
+    m._focused = false;
     const render = () => {
       const g = St.grade(t, scan);
       const f = scan.studentId ? St.findStudent(scan.studentId) : null;
@@ -1996,7 +2012,7 @@
           <div class="modal-head">
             <div>
               <h2>${f ? esc(St.studentName(f.student)) : `Blank sheet #${scan.sheetCode}`}</h2>
-              <div class="muted small">${esc(ttl(t))} · scanned ${fmtTime(scan.scannedAt)}</div>
+              <div class="muted small">${esc(ttl(t))} · ${manual ? "answers entered by hand (no scanned sheet)" : `scanned ${fmtTime(scan.scannedAt)}`}</div>
             </div>
             <div class="score-big">${fmtPts(g.score)}/${fmtPts(g.possible)} <span>${pct(g.pct)}</span></div>
             <button class="icon-btn" id="m-close" title="Close">✕</button>
@@ -2004,24 +2020,26 @@
           ${hasV ? `<div class="ver-bar ${g.versionInferred ? "flag" : ""}">
             <strong>Version</strong>
             <span class="ov-btns">${vlabels.map((v) => `<button class="ob ${g.version === v ? "on" : ""}" data-ver="${v}">${v}</button>`).join("")}</span>
-            <span class="small">${scan.versionOverride ? `set by you (sheet read “${esc(readV || "blank")}”) <a href="#" id="ver-undo">undo</a>`
+            <span class="small">${manual ? (scan.versionOverride ? `<span class="muted">the version this student took</span>` : `<span class="warn-txt">Which version did this student take? Click it.</span>`)
+              : scan.versionOverride ? `set by you (sheet read “${esc(readV || "blank")}”) <a href="#" id="ver-undo">undo</a>`
               : g.versionInferred ? `<span class="warn-txt">${readV ? `two versions bubbled (${esc(readV)})` : "not bubbled"}; graded as ${g.version}, the best match. Click a letter to change it, or</span> <button class="btn tiny" id="ver-ok">✓ Confirm ${g.version}</button>`
               : `<span class="muted">as bubbled</span>`}</span>
           </div>` : ""}
-          <div class="review-body">
-            <div class="review-img">
+          <div class="review-body ${manual ? "manual" : ""}">
+            ${manual ? "" : `<div class="review-img">
               ${m._url ? `<div class="img-wrap"><img src="${m._url}" alt="Scanned sheet"/><svg viewBox="0 0 ${L.PAGE.w} ${L.PAGE.h}" class="img-overlay">${overlay}</svg></div>`
                 : `<p class="muted">No image saved for this scan (images stay on the device that scanned them).</p>`}
               <p class="legend small"><span class="lg good"></span>correct <span class="lg bad"></span>wrong <span class="lg key"></span>correct answer <span class="lg flag"></span>check this</p>
-            </div>
+            </div>`}
             <div class="review-list">
-              ${(() => {
+              ${manual ? `<label class="m-quick">Type the answers in order <span class="muted small">(– for a blank; or click the letters below, shift-click for more than one)</span>
+                <input id="m-quick" value="${esc(quickText())}" placeholder="e.g. ABDC-A" spellcheck="false" autocomplete="off" autocapitalize="characters" /></label>` : (() => {
                 const n = St.flagCount(scan, g);
                 return n ? `<div class="check-bar"><span><strong>${n} to check</strong>, highlighted below. Compare with the scan, then fix the letter or click <em>✓ Confirm</em>.</span>
                   <button class="btn small" id="ok-all">✓ Confirm all as read</button></div>`
                   : Object.keys(scan.confirmed || {}).length || Object.keys(ov).length ? `<div class="check-bar done">✓ Everything has been checked.</div>` : "";
               })()}
-              <p class="muted small">Click letters to correct what the scanner read (shift-click to mark more than one).${hasV && g.version !== "A" ? ` Numbers are as printed on Version ${g.version}; “= A12” shows the matching Version A question.` : ""}</p>
+              <p class="muted small">${manual ? "" : "Click letters to correct what the scanner read (shift-click to mark more than one)."}${hasV && g.version !== "A" ? ` Numbers are as printed on Version ${g.version}; “= A12” shows the matching Version A question.` : ""}</p>
               ${lay.questions.map((q) => {
                 const i = q.index, it = g.byPos[i] || {};
                 const ki = St.keyInfo(it.key);
@@ -2033,7 +2051,7 @@
                   <span class="ov-mark">${it.correct === true ? "✓" : it.correct === false ? "✗" : ""}</span>
                   ${hasV && g.version !== "A" ? `<span class="muted small">= A${qnum(t, it.q)}</span>` : ""}
                   ${ki.letters.length > 1 ? `<span class="muted small">key ${esc(St.keyText(it.key))}${ki.all ? " (all)" : ""}</span>` : ""}
-                  <span class="ov-note small">${edited ? `edited (read “${esc(scan.responses[i] || "blank")}”) <a href="#" data-undo="${i}">undo</a>`
+                  <span class="ov-note small">${manual ? "" : edited ? `edited (read “${esc(scan.responses[i] || "blank")}”) <a href="#" data-undo="${i}">undo</a>`
                     : flag ? `${esc(FLAG_TEXT[flag] || flag)} <button class="btn tiny" data-ok="${i}" title="The scanner read this correctly">✓ Confirm</button>`
                     : scan.confirmed && scan.confirmed[i] ? `<span class="good-txt">checked ✓</span> <a href="#" data-unok="${i}">undo</a>` : ""}</span>
                 </div>`;
@@ -2041,7 +2059,7 @@
             </div>
           </div>
           <div class="modal-foot">
-            <button class="btn danger ghost" id="m-del">Delete this scan</button>
+            <button class="btn danger ghost" id="m-del">${manual ? "Delete this entry" : "Delete this scan"}</button>
             <div class="spacer"></div>
             <button class="btn primary" id="m-done">Done</button>
           </div>
@@ -2053,7 +2071,24 @@
       const touch = () => { scan.updatedAt = St.now(); St.save(); render(); };
       $("#m-close").onclick = done;
       $("#m-done").onclick = done;
-      $("#m-del").onclick = () => { if (confirm("Delete this scanned sheet?")) { St.deleteScan(scan); done(); } };
+      $("#m-del").onclick = () => { if (confirm(manual ? "Delete the answers entered by hand for this student?" : "Delete this scanned sheet?")) { St.deleteScan(scan); done(); } };
+      const mq = $("#m-quick");
+      if (mq) {
+        // Fill the answers as they're typed: one character per question.
+        mq.oninput = () => {
+          const chars = mq.value.toUpperCase().replace(/\s+/g, "").split("");
+          lay.questions.forEach((q) => {
+            const c = chars[q.index];
+            if (c === "*") return; // several letters (set with shift-click): kept
+            scan.responses[q.index] = c && q.bubbles.some((b) => b.label === c) ? c : "";
+          });
+          const pos = mq.selectionStart;
+          scan.updatedAt = St.now(); St.save(); render();
+          const again = $("#m-quick");
+          if (again) { again.value = mq.value; again.focus(); again.setSelectionRange(pos, pos); }
+        };
+        if (manual && !scan.responses.some(Boolean) && !m._focused) { m._focused = true; mq.focus(); }
+      }
       $$("[data-ver]", m).forEach((b) => (b.onclick = () => {
         scan.versionOverride = b.dataset.ver === readV ? null : b.dataset.ver;
         touch();
@@ -2078,7 +2113,8 @@
           if (!c) next = "";
           else if (e.shiftKey || e.metaKey || e.ctrlKey) next = (cur.includes(c) ? cur.replace(c, "") : cur + c).split("").sort().join("");
           else next = cur === c ? "" : c;
-          if (next === (scan.responses[i] || "")) delete ov[i]; else ov[i] = next;
+          if (manual) scan.responses[i] = next;
+          else if (next === (scan.responses[i] || "")) delete ov[i]; else ov[i] = next;
           touch();
         }));
         const u = $("[data-undo]", row);

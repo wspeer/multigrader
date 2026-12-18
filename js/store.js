@@ -546,6 +546,7 @@
    * confirmed as read. A blank answer is flagged too (a skipped question, or
    * a mark too light to read). */
   function shownFlag(scan, g, pos) {
+    if (scan.manual) return null; // typed in by the teacher: nothing to check
     if (scan.overrides && scan.overrides[pos] != null) return null;
     if (scan.confirmed && scan.confirmed[pos]) return null;
     const f = scan.flags[pos];
@@ -586,8 +587,27 @@
       updatedAt: now(),
     });
     if (sheet && sheet.studentId && !scan.studentId) scan.studentId = sheet.studentId;
+    delete scan.manual; // the sheet turned up: its scan replaces answers typed in by hand
     save();
     return { scan, replaced };
+  }
+
+  /* Answers typed in by the teacher for a student whose sheet wasn't
+   * scanned (a lost sheet): stored like a scan with no picture, so it counts
+   * in the scores and item analysis. It takes the student's printed sheet
+   * code, if there is one, so scanning that sheet later replaces it. */
+  function addManualScan(t, studentId) {
+    const n = L.questionChoices(t).length;
+    const sheet = t.sheets.find((s) => s.studentId === studentId);
+    const scan = {
+      id: uid(), testId: t.id, sheetCode: sheet ? sheet.code : null, studentId, manual: true,
+      responses: new Array(n).fill(""), flags: new Array(n).fill(null), darkness: [], offsets: [],
+      version: "", versionFlag: null, versionOffset: null, versionOverride: null,
+      overrides: {}, confirmed: {}, scannedAt: now(), updatedAt: now(),
+    };
+    db.scans.push(scan);
+    save();
+    return scan;
   }
 
   function deleteScan(scan) {
@@ -767,7 +787,7 @@
     keyInfo, makeKey, keyCorrect, keyText, sectionOrder, setSectionOrder, versionMap, versionKey,
     gradeAs, scanVersion, shownFlag, flagCount,
     isPrinted, resetFormat, sheetFor, newBlankSheet, sheetInfo,
-    scansFor, effectiveResponse, grade, saveScan, deleteScan, deleteScansFor,
+    scansFor, effectiveResponse, grade, saveScan, addManualScan, deleteScan, deleteScansFor,
     putImage, getImage, deleteImage, exportJSON, importJSON, exportBackup, importBackup, imageStats, eraseAll,
   };
 })(window);

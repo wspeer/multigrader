@@ -184,6 +184,21 @@ function assert(cond, msg) { if (!cond) throw new Error("ASSERT: " + msg); conso
   assert(/^7\//.test((await page.textContent(".score-big")).trim()), "back to B: 7/10");
   await page.click("#m-done");
 
+  // manual entry on a test with versions: it asks which version
+  const newId = await page.evaluate(() => { const t = MGStore.db.tests[0], c = MGStore.testSections(t)[0]; const st = { id: MGStore.uid(), first: "Ana", last: "Lost" }; c.students.push(st); MGStore.save(); return st.id; });
+  await page.reload();
+  await page.waitForSelector(`[data-manual='${newId}']`);
+  await page.click(`[data-manual='${newId}']`);
+  await page.waitForSelector("#m-quick");
+  assert(/Which version did this student take\?/.test(await page.textContent(".ver-bar")), "manual entry with versions: asks which version the student took");
+  await page.fill("#m-quick", "ABCD");
+  await page.dispatchEvent("#m-quick", "input");
+  await page.click(".ver-bar [data-ver='B']");
+  const ana = await page.evaluate((id) => { const t = MGStore.db.tests[0], s = MGStore.db.scans.find((x) => x.studentId === id); const g = MGStore.grade(t, s); return { v: g.version, inferred: g.versionInferred, flags: MGStore.flagCount(s, g) }; }, newId);
+  assert(ana.v === "B" && !ana.inferred && ana.flags === 0 && /the version this student took/.test(await page.textContent(".ver-bar")), "choosing B: graded as Version B, nothing to check");
+  await page.click("#m-done");
+  await page.evaluate((id) => { const t = MGStore.db.tests[0]; MGStore.db.scans.filter((x) => x.studentId === id).forEach((x) => MGStore.deleteScan(x)); const c = MGStore.testSections(t)[0]; c.students = c.students.filter((x) => x.id !== id); MGStore.save(); }, newId);
+
   // ---- a new test copies Quiz 5's format ----
   await page.goto(base + "/#/tests");
   await page.click("#new-test");
