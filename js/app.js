@@ -282,8 +282,10 @@
       const t = St.duplicateTest(src);
       track("test-duplicated");
       // the copy keeps the uploaded test file too
-      const f = await St.getImage("file:" + src.id).catch(() => null);
-      if (f) await St.putImage("file:" + t.id, f).catch(() => {});
+      for (const k of ["file:", "filepdf:"]) {
+        const f = await St.getImage(k + src.id).catch(() => null);
+        if (f) await St.putImage(k + t.id, f).catch(() => {});
+      }
       toast("Duplicated — edit the copy's format or key.");
       location.hash = `#/test/${t.id}/build`;
     }));
@@ -1004,18 +1006,166 @@
    * For a PDF, the text read from it is kept (so it isn't read again, which
    * for a scanned PDF is slow): it sets up the format, and turns versions off. */
   const fileKey = (t) => "file:" + t.id;
+  // The PDF itself too, to show its questions as pictures in the item analysis.
+  const pdfKey = (t) => "filepdf:" + t.id;
   function rememberFile(t, tex, f) {
     if (tex.kind === "pdf") {
-      const lines = tex.doc.kids.map((k) => ({ text: k.text, pic: k.pic, hl: k.hl }));
-      St.putImage(fileKey(t), new Blob([JSON.stringify(lines)], { type: "application/json" })).catch(() => {});
+      const lines = tex.doc.kids.map((k) => ({ text: k.text, pic: k.pic, hl: k.hl, ocr: k.ocr, pg: k.pg, y: k.y, h: k.h, x: k.x, x2: k.x2, box: k.box }));
+      St.putImage(fileKey(t), new Blob([JSON.stringify({ lines, pages: tex.pageBox || null })], { type: "application/json" })).catch(() => {});
+      St.putImage(pdfKey(t), f).catch(() => {});
       t.srcFile = { name: tex.name, sel: tex.sel, kind: "pdf", ocr: !!tex.ocr, picOcr: !!tex.picOcr, hasText: !!tex.hasText };
       saveSoon(t);
       return;
     }
     St.putImage(fileKey(t), f).catch(() => {});
+    St.deleteImage(pdfKey(t));
     t.srcFile = { name: tex.name, sel: tex.sel };
     saveSoon(t);
   }
+  /* Hovering (or tapping, or tabbing to) a question number in the item
+   * analysis shows that question from the test file, until the pointer leaves. */
+  function wireQuestionPeek(t) {
+    let pop = $("#q-pop");
+    if (!pop) { pop = document.createElement("div"); pop.id = "q-pop"; pop.className = "q-pop hidden"; pop.setAttribute("role", "tooltip"); document.body.appendChild(pop); }
+    let timer = null, cur = null;
+    const hide = () => { clearTimeout(timer); cur = null; pop.classList.add("hidden"); };
+    const place = (el) => {
+      const r = el.getBoundingClientRect(), W = innerWidth, H = innerHeight;
+      pop.style.maxWidth = Math.min(620, W - 24) + "px";
+      const pw = pop.offsetWidth, ph = pop.offsetHeight;
+      let x = r.right + 12, y = r.top - 8;
+      if (x + pw > W - 12) x = Math.max(12, Math.min(r.left, W - pw - 12));
+      if (x < r.right && x + pw > r.left) y = r.bottom + 8; // no room beside it: below
+      if (y + ph > H - 12) y = Math.max(12, (x < r.right && x + pw > r.left ? r.top - ph - 8 : H - ph - 12));
+      pop.style.left = x + "px"; pop.style.top = y + "px";
+    };
+    const show = async (el) => {
+      const i = +el.dataset.qv;
+      cur = el;
+      pop.innerHTML = `<div class="q-pop-h">Question ${esc(String(qnum(t, i)))}</div><p class="muted small">Loading…</p>`;
+      pop.classList.remove("hidden");
+      place(el);
+      const v = await questionView(t, i).catch(() => null);
+      if (cur !== el) return;
+      pop.innerHTML = `<div class="q-pop-h">Question ${esc(String(qnum(t, i)))}</div>` + (!v ? `<p class="muted small">This question can't be shown: its file's questions don't match the answer sheet.</p>`
+        : v.img ? `<img src="${v.img}" alt="Question ${esc(String(qnum(t, i)))} from the test file">`
+        : `<div class="q-pop-text ${v.tex ? "tex" : ""}">${v.lines.map((l) => (typeof l === "string" ? `<div>${esc(l)}</div>` : `<img src="${l.img}" alt="">`)).join("") || `<span class="muted">(no text: an equation or picture)</span>`}</div>`);
+      $$("img", pop).forEach((im) => { if (!im.complete) im.onload = () => cur === el && place(el); });
+      place(el);
+    };
+    $$("[data-qv]").forEach((el) => {
+      el.onmouseenter = () => { clearTimeout(timer); timer = setTimeout(() => show(el), 150); };
+      el.onmouseleave = hide;
+      el.onfocus = () => show(el);
+      el.onblur = hide;
+      el.onclick = (e) => { e.stopPropagation(); if (cur === el && !pop.classList.contains("hidden")) hide(); else show(el); };
+    });
+    if (!document._qPopWired) {
+      document._qPopWired = true;
+      document.addEventListener("click", (e) => { const p = $("#q-pop"); if (p && !p.contains(e.target)) p.classList.add("hidden"); });
+      document.addEventListener("keydown", (e) => { if (e.key === "Escape") { const p = $("#q-pop"); if (p) p.classList.add("hidden"); } });
+      addEventListener("hashchange", () => { const p = $("#q-pop"); if (p) p.classList.add("hidden"); });
+      addEventListener("scroll", () => { const p = $("#q-pop"); if (p) p.classList.add("hidden"); }, true);
+    }
+    hide();
+  }
+
+  /* A question of the uploaded test file, for the item analysis: question i
+   * (from 0, Version A order). A PDF's question is a picture cut from its
+   * pages; a Word or LaTeX question its text and choices. Null if there's
+   * no file, or its questions don't match the answer sheet. */
+  async function questionView(t, i) {
+    if (!ui(t).tex && t.srcFile) await restoreFile(t);
+    const tex = ui(t).tex;
+    if (!tex || !texCheck(t).ok) return null;
+    const q = tex.parsed.questions[i];
+    if (!q) return null;
+    const cache = tex._views || (tex._views = {});
+    if (cache[i]) return cache[i];
+    let view = null;
+    if (tex.kind === "pdf" || tex.kind === "docx") {
+      const ks = tex.doc.kids.slice(q.start, q.bodyEnd);
+      if (tex.kind === "pdf" && ks.some((k) => k.pg != null)) {
+        const blob = await St.getImage(pdfKey(t)).catch(() => null);
+        if (blob) {
+          // Each page the question is on: from its number down to the next
+          // question (graphs drawn as lines have no text to go by), between
+          // the page's header and footer; blank paper is trimmed off.
+          const K = tex.doc.kids, items = tex.found.items;
+          const at = K.slice(q.start).find((k) => k.pg != null);
+          const n = items.findIndex((it) => it.start === q.start);
+          const nx = n >= 0 && items[n + 1] ? K.slice(items[n + 1].start).find((k) => k.pg != null) : null;
+          const lastK = ks.filter((k) => k.pg != null).pop();
+          const box = (pg) => (tex.pageBox && tex.pageBox[pg]) || { top: 0, bot: 792, w: 612 };
+          const parts = [];
+          if (at && lastK) {
+            for (let pg = at.pg; pg <= lastK.pg; pg++) {
+              const b = box(pg);
+              const top = pg === at.pg ? Math.min(at.y, at.box ? at.box.y : at.y) - 4 : b.top;
+              const bot = nx && nx.pg === pg ? nx.y - 2 : b.bot;
+              if (bot - top > 4) parts.push({ pg, top, bot, l: 4, r: b.w - 4 });
+            }
+          }
+          try {
+            const buf = tex._pdfBuf || (tex._pdfBuf = await blob.arrayBuffer());
+            const img = parts.length ? await MGPdfRead.snapshot(buf, parts.map((p) => ({ pg: p.pg, x: p.l, y: p.top, w: p.r - p.l, h: p.bot - p.top }))) : null;
+            if (img) view = { img };
+          } catch (e) { /* the text below instead */ }
+        }
+      }
+      if (!view) {
+        // Word: a line per paragraph, with its pictures (a pasted screenshot).
+        const lines = [];
+        for (const k of ks) {
+          if (k.ocr) continue;
+          const text = (tex.kind === "docx" ? MGDocx.previewOf(k.xml).replace(/\s*\[picture\]\s*/g, " ") : k.text).replace(/\s+/g, " ").trim();
+          if (text) lines.push(text);
+          if (tex.kind === "docx" && k.xml) for (const src of await docxPictures(tex, k.xml)) lines.push({ img: src });
+        }
+        // The number typed at the start of the question isn't repeated.
+        if (typeof lines[0] === "string" && !q.picNum) lines[0] = lines[0].replace(/^\s*(?:\(?\d{1,3}\s*[.):]+|(?:question|problem)\s*\d+[.:)]?)\s*/i, "");
+        view = { lines: lines.filter(Boolean) };
+      }
+    } else {
+      // LaTeX: the question's source, a line per choice, labelled A, B, C…
+      let src = tex.text.slice(q.labelEnd, q.bodyEnd).replace(/(^|[^\\])%.*$/gm, "$1");
+      src = src.replace(/\\(?:begin|end)\{(?:choices|oneparchoices|checkboxes|oneparcheckboxes|enumerate|itemize)\}(\[[^\]]*\])?/g, "\n");
+      let n = 0;
+      src = src.replace(/\\(?:choice|CorrectChoice|correctchoice|item)\b\s*/g, () => `\n(${"ABCDEFGH"[n++] || "?"}) `);
+      view = { lines: src.split("\n").map((x) => x.replace(/\s+/g, " ").trim()).filter(Boolean), tex: true };
+    }
+    cache[i] = view;
+    return view;
+  }
+
+  // The pictures in a Word paragraph, as image URLs (formats a browser shows).
+  async function docxPictures(tex, xml) {
+    const ids = [...xml.matchAll(/r:(?:embed|id)="([^"]+)"/g)].map((m) => m[1]);
+    if (!ids.length) return [];
+    if (!tex._rels) {
+      const e = tex.doc.entries.find((x) => x.name === "word/_rels/document.xml.rels");
+      const rels = e ? new TextDecoder().decode(await MGDocx._internal.entryBytes(e)) : "";
+      tex._rels = {};
+      for (const m of rels.matchAll(/<Relationship\b[^>]*>/g)) {
+        const id = (m[0].match(/\bId="([^"]+)"/) || [])[1], target = (m[0].match(/\bTarget="([^"]+)"/) || [])[1];
+        if (id && target) tex._rels[id] = target.startsWith("/") ? target.slice(1) : "word/" + target.replace(/^\.\//, "");
+      }
+      tex._pics = {};
+    }
+    const out = [];
+    for (const id of [...new Set(ids)]) {
+      const path = tex._rels[id];
+      if (!path || !/\.(png|jpe?g|gif|bmp|svg|webp)$/i.test(path)) continue;
+      if (!(path in tex._pics)) {
+        const e = tex.doc.entries.find((x) => x.name === path);
+        const ext = path.split(".").pop().toLowerCase();
+        tex._pics[path] = e ? URL.createObjectURL(new Blob([await MGDocx._internal.entryBytes(e)], { type: ext === "svg" ? "image/svg+xml" : "image/" + (ext === "jpg" ? "jpeg" : ext) })) : null;
+      }
+      if (tex._pics[path]) out.push(tex._pics[path]);
+    }
+    return out;
+  }
+
   // The test file is a PDF (so no reordered copies, and no versions).
   const isPdfTest = (t) => (ui(t).tex ? ui(t).tex.kind === "pdf" : !!(t.srcFile && t.srcFile.kind === "pdf"));
   async function restoreFile(t) {
@@ -1025,8 +1175,9 @@
     let tex;
     try {
       if (t.srcFile.kind === "pdf") {
-        const doc = MGPdfRead.toDoc(JSON.parse(await blob.text()));
-        tex = { kind: "pdf", name: t.srcFile.name, doc, found: MGDocx.findItems(doc), ocr: t.srcFile.ocr, picOcr: t.srcFile.picOcr, hasText: t.srcFile.hasText };
+        const saved = JSON.parse(await blob.text());
+        const doc = MGPdfRead.toDoc(Array.isArray(saved) ? saved : saved.lines);
+        tex = { kind: "pdf", name: t.srcFile.name, doc, pageBox: Array.isArray(saved) ? null : saved.pages, found: MGDocx.findItems(doc), ocr: t.srcFile.ocr, picOcr: t.srcFile.picOcr, hasText: t.srcFile.hasText };
       } else if (/\.docx$/i.test(t.srcFile.name)) {
         const doc = await MGDocx.open(await blob.arrayBuffer());
         tex = { kind: "docx", name: t.srcFile.name, doc, found: MGDocx.findItems(doc) };
@@ -1129,7 +1280,7 @@
         $("#src-drop", el).after(status);
         try {
           const o = await MGPdfRead.open(await f.arrayBuffer(), (label, frac) => { status.textContent = `${label}${frac ? ` ${Math.round(frac * 100)}%` : ""}`; });
-          tex = { kind: "pdf", name: f.name, doc: o.doc, found: MGDocx.findItems(o.doc), ocr: o.ocr, picOcr: o.picOcr, hasText: o.hasText };
+          tex = { kind: "pdf", name: f.name, doc: o.doc, found: MGDocx.findItems(o.doc), ocr: o.ocr, picOcr: o.picOcr, pageBox: o.pageBox, hasText: o.hasText };
         } catch (e) {
           status.remove();
           alert("Couldn't read that PDF: " + e.message);
@@ -1204,6 +1355,7 @@
       delete ui(t).tex;
       if (ui(t).undo) delete ui(t).undo;
       St.deleteImage(fileKey(t));
+      St.deleteImage(pdfKey(t));
       delete t.srcFile;
       if (!locked) {
         t.sections = [];
@@ -1541,6 +1693,10 @@
   const lastFirst = (s) => (s.last ? `${s.last}, ${s.first}` : s.first);
 
   function viewResults(t) {
+    // With the test file uploaded, hovering a question number in the item
+    // analysis shows the question.
+    const hasFile = !!(ui(t).tex || t.srcFile);
+    if (!ui(t).tex && t.srcFile) restoreFile(t);
     const classes = St.testSections(t);
     const course = St.testCourse(t);
     // A section of this test's course by its own name; any other in full.
@@ -1695,7 +1851,7 @@
             if (hide) {
               const bar = (i, c, n, isKey) => `<span class="resp ${isKey ? "key" : ""}"><b>${esc(c)}</b> ${n}<i style="width:${(100 * n) / graded.length}%"></i></span>`;
               const other = (i, c, label, n) => `<span class="resp other">${label} ${n}</span>`;
-              return items.map(({ i, ch, ki, counts, blank, multi, p }) => `<tr class="${fk[i] && p < 50 ? "hard" : ""}"><td>${qnum(t, i)}</td><td>${esc(St.keyText(fk[i]) || "—")}${ki.all ? ` <span class="pill">all</span>` : ""}</td><td class="num">${pct(p)}</td>
+              return items.map(({ i, ch, ki, counts, blank, multi, p }) => `<tr class="${fk[i] && p < 50 ? "hard" : ""}"><td>${hasFile ? `<span class="qv" data-qv="${i}" tabindex="0">${qnum(t, i)}</span>` : qnum(t, i)}</td><td>${esc(St.keyText(fk[i]) || "—")}${ki.all ? ` <span class="pill">all</span>` : ""}</td><td class="num">${pct(p)}</td>
                 <td class="resp-cell">${ch.map((c) => bar(i, c, counts[c] || 0, ki.letters.includes(c))).join("")}${blank ? other(i, "blank", "blank", blank) : ""}${multi ? other(i, "multiple", "multiple", multi) : ""}</td></tr>`).join("");
             }
             const bar = (i, c, n, isKey) => `<button type="button" class="resp ${isKey ? "key" : ""} ${isOpen(i, c) ? "open" : ""}" data-iq="${i}" data-ic="${esc(c)}" title="${n} chose ${esc(c)}: click to see who"><b>${esc(c)}</b> ${n}<i style="width:${(100 * n) / graded.length}%"></i></button>`;
@@ -1711,7 +1867,7 @@
                 ${list.length ? `<div class="who-names">${list.map(({ r, name }) => `<button type="button" class="who-name" data-review="${r.scan.id}" title="Open ${esc(name)}'s sheet">${esc(name)}${(ki.all || c === "multiple") && r.g.items[i].resp.length > 1 ? ` <span class="muted">(${esc(r.g.items[i].resp.split("").join(", "))})</span>` : ""}${hasV ? ` <span class="muted">· ${r.g.version}</span>` : ""}</button>`).join("")}</div>` : ""}
               </div></td></tr>`;
             };
-            return items.map(({ i, ch, ki, counts, blank, multi, p }) => `<tr class="${fk[i] && p < 50 ? "hard" : ""}"><td>${qnum(t, i)}</td><td>${esc(St.keyText(fk[i]) || "—")}${ki.all ? ` <span class="pill">all</span>` : ""}</td><td class="num">${pct(p)}</td>
+            return items.map(({ i, ch, ki, counts, blank, multi, p }) => `<tr class="${fk[i] && p < 50 ? "hard" : ""}"><td>${hasFile ? `<span class="qv" data-qv="${i}" tabindex="0">${qnum(t, i)}</span>` : qnum(t, i)}</td><td>${esc(St.keyText(fk[i]) || "—")}${ki.all ? ` <span class="pill">all</span>` : ""}</td><td class="num">${pct(p)}</td>
               <td class="resp-cell">${ch.map((c) => bar(i, c, counts[c] || 0, ki.letters.includes(c))).join("")}${blank ? other(i, "blank", "blank", blank) : ""}${multi ? other(i, "multiple", "multiple", multi) : ""}</td></tr>
               ${open && open.q === i ? who(i, open.c, ki) : ""}`).join("");
           })()}</tbody>
@@ -1750,6 +1906,7 @@
     const vf = $("#r-vfilter");
     if (vf) vf.onchange = () => { ui(t).vfilter = vf.value; viewResults(t); };
     $$("[data-review]").forEach((b) => (b.onclick = () => openReview(b.dataset.review, () => viewResults(t))));
+    wireQuestionPeek(t);
     $$("[data-manual]").forEach((b) => (b.onclick = () => {
       const scan = St.addManualScan(t, b.dataset.manual);
       track("manual-entry");

@@ -696,5 +696,5 @@
     return { blob: await writeZip(doc.entries, replaced), count, picMoved: moved };
   }
 
-  root.MGDocx = { open, findItems, guessSelection, parse, reorder, relabel, build, _internal: { readZip, writeZip, entryBytes, crc32, children, textOf, typedNum, fixRanges } };
+  root.MGDocx = { open, findItems, guessSelection, parse, reorder, relabel, build, previewOf, _internal: { readZip, writeZip, entryBytes, crc32, children, textOf, typedNum, fixRanges } };
 })(typeof window !== "undefined" ? window : globalThis);

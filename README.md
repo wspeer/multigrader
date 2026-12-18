@@ -100,6 +100,12 @@ Click **MultiGrader** (or its icon) at the top left to go back to the Tests page
    analysis. Click any
    response (an answer, "blank" or "multiple") to see which students gave it;
    click a name to open that student's sheet.
+   - **See the question**: when the test has an uploaded file whose questions
+     match the answer sheet, hover over a question number in the item analysis
+     (or tap it, or tab to it) to see that question. A PDF shows a picture cut
+     from its pages, graphs included; a Word file shows the text and its
+     pictures; a LaTeX file shows the source text. PDFs uploaded before this
+     feature show text until they're uploaded again.
    - **Section** buttons (when the students come from more than one section)
      show one section at a time: its scores, statistics and item analysis.
      Blank sheets not yet matched to a student are left out until you pick

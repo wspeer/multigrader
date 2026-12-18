@@ -214,14 +214,25 @@
     // Page headers and footers (the same line, at the same height, at the top
     // or bottom of most pages) are dropped. A line starting with a question
     // number never is.
-    const norm = (t) => t.replace(/\d+/g, "#").replace(/\s+/g, " ").trim();
+    // Words in any order: a footer may swap sides on odd and even pages
+    // ("Course   Page 1 of 9" / "Page 2 of 9   Course").
+    const norm = (t) => t.replace(/\d+/g, "#").split(/\s+/).filter(Boolean).sort().join(" ");
     const edge = (pg, l) => (l.y < pg.height * 0.1 || l.y > pg.height * 0.9) && l.text.trim() && !QSTART.test(l.text);
     const key = (pg, l) => norm(l.text) + "@" + Math.round(l.y / 6);
     const seen = {};
     for (const pg of pages) for (const k of new Set(pg.lines.filter((l) => edge(pg, l)).map((l) => key(pg, l)))) seen[k] = (seen[k] || 0) + 1;
     const lines = [];
-    for (const pg of pages) for (const l of pg.lines) if (!(pages.length >= 3 && edge(pg, l) && seen[key(pg, l)] >= Math.ceil(pages.length * 0.6))) lines.push(l);
-    return { pages: pdf.numPages, lines, ocr, chars, pdfPages: pages };
+    // Each page's area between its header and footer (to cut questions from).
+    const pageBox = pages.map((pg) => ({ top: 0, bot: pg.height, w: pg.vp.width, h: pg.height }));
+    pages.forEach((pg, p) => {
+      for (const l of pg.lines) {
+        if (pages.length >= 3 && edge(pg, l) && seen[key(pg, l)] >= Math.ceil(pages.length * 0.6)) {
+          if (l.y < pg.height / 2) pageBox[p].top = Math.max(pageBox[p].top, l.y + (l.h || 10) + 2);
+          else pageBox[p].bot = Math.min(pageBox[p].bot, l.y - 2);
+        } else lines.push(l);
+      }
+    });
+    return { pages: pdf.numPages, lines, ocr, chars, pdfPages: pages, pageBox };
   }
 
   /* Questions pasted in as pictures (a screenshot under a typed "1.)"): the
@@ -294,7 +305,9 @@
     const esc = (t) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
     const kids = lines.map((l) => {
       const xml = "<w:p>" + l.text.split("\t").map((part, i) => (i ? "<w:r><w:tab/></w:r>" : "") + (part ? `<w:r><w:t xml:space="preserve">${esc(part)}</w:t></w:r>` : "")).join("") + (l.pic ? "<w:r><w:drawing/></w:r>" : "") + "</w:p>";
-      return { kind: "p", xml, text: l.text, pic: !!l.pic, hl: !!l.hl, ocr: !!l.ocr, hasContent: !!l.text.trim() || !!l.pic, breakOnly: false, sect: false, leadBreak: false, trailBreak: false, pbBefore: false, leadN: 0, trailN: 0 };
+      // Where the line is on its page (to show the question as a picture).
+      const at = l.pg != null ? { pg: l.pg, y: l.y, h: l.h, x: l.x, x2: l.x2, box: l.box || null } : {};
+      return { kind: "p", xml, text: l.text, pic: !!l.pic, hl: !!l.hl, ocr: !!l.ocr, ...at, hasContent: !!l.text.trim() || !!l.pic, breakOnly: false, sect: false, leadBreak: false, trailBreak: false, pbBefore: false, leadN: 0, trailN: 0 };
     });
     return { kids, docXml: "", entries: [], extra: [], fmt: () => undefined, nums: {}, absStart: {}, restart: {} };
   }
@@ -302,8 +315,72 @@
   async function open(buf, onProgress) {
     const r = await readLines(buf, onProgress);
     const picOcr = await readPictures(r, onProgress);
-    return { doc: toDoc(r.lines), ocr: r.ocr, picOcr, pages: r.pages, hasText: r.lines.some((l) => l.text.trim()) };
+    return { doc: toDoc(r.lines), ocr: r.ocr, picOcr, pages: r.pages, pageBox: r.pageBox, hasText: r.lines.some((l) => l.text.trim()) };
   }
 
-  root.MGPdfRead = { open, readLines, toDoc, _internal: { pageLines, splitColumns } };
+  /* A picture of parts of a PDF's pages (a question, perhaps continued on
+   * the next page), stacked: parts are { pg (from 0), x, y, w, h } in page
+   * points. The PDF and its drawn pages are kept for the next picture. */
+  let snapDoc = null;
+  // A crop without the blank paper around it, or a header's or footer's
+  // rule (a lone thin line across the page) at its top or bottom.
+  function trim(c) {
+    const d = c.src.getContext("2d").getImageData(c.x, c.y, c.w, c.h).data;
+    const ink = new Array(c.h).fill(0);
+    let x0 = c.w, x1 = -1;
+    for (let y = 0; y < c.h; y++) for (let x = 0; x < c.w; x++) {
+      const i = (y * c.w + x) * 4;
+      if (d[i] < 235 || d[i + 1] < 235 || d[i + 2] < 235) { ink[y]++; if (x < x0) x0 = x; if (x > x1) x1 = x; }
+    }
+    if (x1 < 0) return c;
+    // Runs of rows with ink.
+    const runs = [];
+    for (let y = 0; y < c.h; y++) if (ink[y]) { const r = runs[runs.length - 1]; if (r && r.b === y - 1) r.b = y; else runs.push({ a: y, b: y }); }
+    const rule = (r) => r.b - r.a <= 5 && Math.max(...ink.slice(r.a, r.b + 1)) > 0.5 * c.w;
+    while (runs.length > 1 && rule(runs[runs.length - 1])) runs.pop();
+    while (runs.length > 1 && rule(runs[0])) runs.shift();
+    let y0 = runs[0].a, y1 = runs[runs.length - 1].b;
+    // Columns again, within the rows kept.
+    x0 = c.w; x1 = -1;
+    for (let y = y0; y <= y1; y++) for (let x = 0; x < c.w; x++) {
+      const i = (y * c.w + x) * 4;
+      if (d[i] < 235 || d[i + 1] < 235 || d[i + 2] < 235) { if (x < x0) x0 = x; if (x > x1) x1 = x; }
+    }
+    const pad = 10;
+    x0 = Math.max(0, x0 - pad); y0 = Math.max(0, y0 - pad); x1 = Math.min(c.w - 1, x1 + pad); y1 = Math.min(c.h - 1, y1 + pad);
+    return { src: c.src, x: c.x + x0, y: c.y + y0, w: x1 - x0 + 1, h: y1 - y0 + 1 };
+  }
+
+  async function snapshot(buf, parts, scale = 2) {
+    const L = await lib();
+    if (!snapDoc || snapDoc.buf !== buf) snapDoc = { buf, pdf: await L.getDocument({ data: new Uint8Array(buf.slice(0)), isEvalSupported: false }).promise, pages: {} };
+    const crops = [];
+    for (const p of parts) {
+      if (!snapDoc.pages[p.pg]) {
+        const page = await snapDoc.pdf.getPage(p.pg + 1);
+        const vp = page.getViewport({ scale });
+        const c = document.createElement("canvas");
+        c.width = Math.round(vp.width); c.height = Math.round(vp.height);
+        const ctx = c.getContext("2d");
+        ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, c.width, c.height);
+        await page.render({ canvasContext: ctx, viewport: vp }).promise;
+        snapDoc.pages[p.pg] = c;
+      }
+      const src = snapDoc.pages[p.pg];
+      const x = Math.max(0, Math.round(p.x * scale)), y = Math.max(0, Math.round(p.y * scale));
+      const w = Math.min(src.width - x, Math.round(p.w * scale)), h = Math.min(src.height - y, Math.round(p.h * scale));
+      if (w > 4 && h > 4) crops.push(trim({ src, x, y, w, h }));
+    }
+    if (!crops.length) return null;
+    const out = document.createElement("canvas");
+    out.width = Math.max(...crops.map((c) => c.w));
+    out.height = crops.reduce((a, c) => a + c.h, 0) + 8 * (crops.length - 1);
+    const ctx = out.getContext("2d");
+    ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, out.width, out.height);
+    let y = 0;
+    for (const c of crops) { ctx.drawImage(c.src, c.x, c.y, c.w, c.h, 0, y, c.w, c.h); y += c.h + 8; }
+    return out.toDataURL("image/png");
+  }
+
+  root.MGPdfRead = { open, readLines, toDoc, snapshot, _internal: { pageLines, splitColumns } };
 })(typeof window !== "undefined" ? window : globalThis);

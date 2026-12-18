@@ -513,6 +513,62 @@ async function makePicturePdf() {
   assert(/text recognition/.test(await card()), "scan: read with text recognition (and says so)");
   assert((await secs()) === "2TF,3AD,2AE", "scan: same format found: " + (await secs()));
 
+  // ---- item analysis: hovering a question number shows the question from the file ----
+  const toResults = async () => {
+    await page.waitForTimeout(600); // the file is saved on this device
+    const id = await page.evaluate(() => { const t = MGStore.db.tests[0]; const n = MGLayout.questionChoices(t).length; MGStore.saveScan(t, { sheetCode: 900 + n, responses: new Array(n).fill("A"), flags: new Array(n).fill(null), darkness: [], offsets: [], version: "" }); return t.id; });
+    await page.goto(base + `/#/test/${id}/results`);
+    await page.reload();
+    await page.waitForSelector(".items tbody tr");
+  };
+  const peek = async (i) => {
+    await page.mouse.move(2, 2);
+    await page.hover(`[data-qv='${i}']`);
+    await page.waitForFunction(() => { const p = document.querySelector("#q-pop"); return p && !p.classList.contains("hidden") && !/Loading/.test(p.textContent) && [...p.querySelectorAll("img")].every((im) => im.complete); }, null, { timeout: 30000 });
+    return page.evaluate(() => { const p = document.querySelector("#q-pop"); return { text: p.textContent.replace(/\s+/g, " ").trim(), imgs: [...p.querySelectorAll("img")].map((im) => ({ src: im.src.slice(0, 15), w: im.naturalWidth, h: im.naturalHeight })) }; });
+  };
+  // A test without a file: plain numbers.
+  await newTest();
+  await page.evaluate(() => { const t = MGStore.db.tests[0]; t.sections = [{ id: MGStore.uid(), count: 3, type: "AD", points: 1, key: [] }]; MGStore.save(); });
+  await toResults();
+  assert(!(await page.$("[data-qv]")), "no test file: question numbers aren't hoverable");
+  // Word: the question's text and choices, and its picture.
+  await newTest();
+  await page.setInputFiles("#tex-in", path.join(FIX, "word-typed-sample.docx"));
+  await page.waitForFunction(() => /as found in the file/.test(document.querySelector("#upload-card").textContent));
+  await toResults();
+  let pk = await peek(0);
+  assert(/^Question 1/.test(pk.text) && /Which number is prime\?/.test(pk.text) && /a\) 4/.test(pk.text) && !/^Question 1 ?1\./.test(pk.text), "Word: hovering Q1 shows its text and choices (" + pk.text + ")");
+  pk = await peek(3);
+  assert(pk.imgs.length === 1 && pk.imgs[0].src.startsWith("blob:") && pk.imgs[0].w > 0, "Word: a question that's a picture shows the picture");
+  await page.mouse.move(2, 2);
+  await page.waitForFunction(() => document.querySelector("#q-pop").classList.contains("hidden"));
+  assert(true, "moving away hides it");
+  // LaTeX: the question's source, a line per choice.
+  await newTest();
+  await page.setInputFiles("#tex-in", { name: "mixed.tex", mimeType: "text/x-tex", buffer: Buffer.from(MIXED_TEX) });
+  await page.waitForFunction(() => /as found in the file/.test(document.querySelector("#upload-card").textContent));
+  await toResults();
+  const texQ = await page.evaluate(() => MGStore.db.tests[0].sections.map((x) => x.count + x.type).join());
+  pk = await peek(2);
+  assert(/^Question 3/.test(pk.text) && /\(A\)/.test(pk.text) && /\(B\)/.test(pk.text), "LaTeX: hovering shows the question with its choices as (A), (B)… (" + texQ + ": " + pk.text.slice(0, 120) + ")");
+  // PDF: a picture of the question cut from the page.
+  await page.evaluate(`window.__makeTestPdf = ${makeTestPdf.toString()}`);
+  const peekPdf = await page.evaluate(() => window.__makeTestPdf(false));
+  await newTest();
+  await page.setInputFiles("#tex-in", { name: "quiz.pdf", mimeType: "application/pdf", buffer: Buffer.from(peekPdf, "base64") });
+  await page.waitForFunction(() => /as found in the file/.test(document.querySelector("#upload-card").textContent), null, { timeout: 60000 });
+  await toResults();
+  pk = await peek(2);
+  assert(pk.imgs.length === 1 && pk.imgs[0].src.startsWith("data:image/png") && pk.imgs[0].w > 100 && pk.imgs[0].h > 30 && pk.imgs[0].h < 400, "PDF: hovering Q3 shows a picture of that question cut from the page (" + JSON.stringify(pk.imgs) + ")");
+  if (process.argv[2]) await page.screenshot({ path: path.join(process.argv[2], "question-peek.png") });
+  // Keyboard: tabbing to a number shows it too.
+  await page.mouse.move(2, 2);
+  await page.focus("[data-qv='0']");
+  await page.waitForFunction(() => !document.querySelector("#q-pop").classList.contains("hidden"));
+  assert(true, "focusing a question number (keyboard) shows the question");
+  await page.keyboard.press("Escape");
+
   assert(errors.length === 0, "no page errors" + (errors.length ? ": " + errors.join(" | ") : ""));
   await browser.close();
   srv.close();

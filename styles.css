@@ -444,3 +444,14 @@ body.phone-mode .nav { display: none; }
 .archived-years a { opacity: 0.8; }
 .nav-empty { padding: 8px 12px; margin: 0; }
 .results-del { display: flex; justify-content: flex-end; margin: -10px 0 18px; }
+
+/* Item analysis: hover a question number to see the question. */
+.qv { cursor: help; border-bottom: 1px dotted #8a96a8; outline-offset: 2px; }
+.qv:hover, .qv:focus { color: var(--brand); border-bottom-color: var(--brand); }
+.q-pop { position: fixed; z-index: 90; background: #fff; border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 10px 34px rgba(20, 30, 50, 0.22); padding: 10px 12px; max-height: calc(100vh - 24px); overflow: auto; pointer-events: none; }
+.q-pop.hidden { display: none; }
+.q-pop-h { font-size: 0.75rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin-bottom: 6px; }
+.q-pop img { display: block; max-width: 100%; max-height: calc(100vh - 80px); width: auto; height: auto; }
+.q-pop-text { font-size: 0.95rem; line-height: 1.45; }
+.q-pop-text > div + div { margin-top: 2px; }
+.q-pop-text.tex { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.85rem; }
